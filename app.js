@@ -8,7 +8,7 @@ const DEFAULTS = {
   font: 'Playfair Display', align: 'center', color: '#1b1b1b',
   bodySize: 14, textWidth: 52, autoWidth: true,
   glowSize: 1.6, glowBlur: 1.2,
-  orientation: 'portrait', margin: 8, gap: 3,
+  orientation: 'portrait', margin: 0, gap: 3,
   auto: true, seed: 1,
 };
 
@@ -173,7 +173,9 @@ function textShapes() {
     seen.add(key);
     // Very short or very long lines are tiring to read.
     const letters = longest / letter;
-    const penalty = lines.length < 2 ? 0 : 0.03 * Math.max(0, 28 - letters) + 0.01 * Math.max(0, letters - 80);
+    let penalty = lines.length < 2 ? 0 : 0.03 * Math.max(0, 28 - letters) + 0.01 * Math.max(0, letters - 80);
+    // Text running right up to the top and bottom looks cramped and leaves no room for photos there.
+    penalty += 0.03 * Math.max(0, 15 - Math.min(...lines.map(l => l.y)));
     shapes.push({ width, lines, penalty });
   }
   root.setProperty('--text-width', settings.textWidth + '%');
