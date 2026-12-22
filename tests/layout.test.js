@@ -83,3 +83,12 @@ test('photos with more faces are larger', () => {
     assert.ok(mean(true) > 1.3 * mean(false), `${mean(true)} against ${mean(false)}`);
   }
 });
+test('headMargin keeps text further from faces', () => {
+  const { lines } = page(portrait, 130, 200);
+  const faces = Array(6).fill([{ x: 0.4, y: 0.35, w: 0.2, h: 0.25 }]);
+  for (const headMargin of [0, 5, 10]) {
+    const options = { ...page(portrait, 0, 0), texts: [{ lines }], faces, headMargin };
+    const { rects } = autoLayout([0.7, 1.4, 0.8, 0.7, 1.3, 0.75], options, 2);
+    assert.equal(metrics(rects, { ...options, lines }).headCrowded, 0, `${headMargin}mm clear`);
+  }
+});

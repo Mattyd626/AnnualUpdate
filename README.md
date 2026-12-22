@@ -6,6 +6,7 @@ Make a printable A4 page of your year: photos around the edge, your words in the
 
 - Add photos with the button, by dragging them onto the page, or by pasting.
 - **Auto layout** lines the edges of the page with them, uncropped and balanced. Photos with more faces are made larger. Photos may tuck under the text, but it keeps faces clear. It also picks the shape of the text box, unless you set the width yourself. Press it again for another arrangement.
+- **Space around heads** sets how far the text stays from faces.
 - Drag photos to move them, or drag the yellow corner to resize.
 - Scroll over the page to zoom, and drag the green mat (or hold Space and drag) to move around. Drag the sidebar's edge to resize it.
 - The text sits on a blurred white copy of itself, so it stays readable over photos.

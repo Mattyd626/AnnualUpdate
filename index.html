@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Cormorant+Garamond:wght@500;700&family=Fredoka:wght@400;600&family=Karla:wght@400;600;700&family=Playfair+Display:wght@400;700&display=swap">
-<link rel="stylesheet" href="style.css?v=ca68ab1f">
+<link rel="stylesheet" href="style.css?v=802a9dbc">
 </head>
 <body>
 <main id="desk">
@@ -21,6 +21,7 @@
         <div class="copy glow" aria-hidden="true"></div>
         <div class="copy ink"></div>
       </div>
+      <div id="heads" class="screen-only"></div>
       <div id="grip" hidden></div>
     </div>
   </div>
@@ -46,6 +47,7 @@
     <button id="add" class="wide">Add photos</button>
     <button id="arrange" class="wide primary">Auto layout</button>
     <label class="check"><input type="checkbox" data-set="auto"> Rearrange when I change something</label>
+    <label class="slide">Space around heads <output></output><input type="range" data-set="headMargin" data-unit="mm" min="0" max="20" step="0.5"></label>
     <div class="row" id="selected" hidden>
       <button id="front">Bring to front</button>
       <button id="back">Send to back</button>
@@ -123,8 +125,8 @@
     </div>
   </footer>
 </aside>
-<script src="layout.js?v=a9ce3614"></script>
+<script src="layout.js?v=32be5213"></script>
 <script src="faces.js?v=c946684b"></script>
-<script src="app.js?v=7663035f"></script>
+<script src="app.js?v=b8df035e"></script>
 </body>
 </html>

@@ -70,6 +70,9 @@ body {
   cursor: nwse-resize;
   touch-action: none;
 }
+/* Shown while the "Space around heads" slider is being moved. */
+#heads { position: absolute; inset: 0; pointer-events: none; }
+#heads div { position: absolute; border: calc(2px / var(--scale)) dashed var(--yellow); border-radius: 1mm; }
 #empty {
   position: absolute;
   inset: 12mm 12mm auto;

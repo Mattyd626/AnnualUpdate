@@ -20,7 +20,7 @@
 
   const TOP = 0, BOTTOM = 1, LEFT = 2, RIGHT = 3;
   const RESTARTS = 6;
-  const MAX_RESTARTS = 14; // when a face is still covered
+  const MAX_RESTARTS = 14; // when text is still too close to a face
   const FRAME_BONUS = 1; // how much worse a frame may score and still be chosen
   const TEXT_PADDING = 4;
 
@@ -239,7 +239,9 @@
     const textArea = lines.reduce((sum, l) => sum + l.w * l.h, 0);
     const m = (page.margin || 0) + 0.5;
     const edges = [[], [], [], []];
-    let faceCovered = 0;
+    const words = page.words || lines; // the text itself, without padding
+    const space = page.headMargin || 0;
+    let faceCovered = 0, headCrowded = 0;
     let area = 0, mx = 0, my = 0, covered = 0, worst = 0, logs = 0, logs2 = 0, least = Infinity;
     rects.forEach((r, i) => {
       const a = r.w * r.h;
@@ -255,9 +257,16 @@
       if (hit && page.faces) {
         for (const f of page.faces[i] || []) {
           const face = { x: r.x + f.x * r.w, y: r.y + f.y * r.h, w: f.w * r.w, h: f.h * r.h };
-          let over = 0;
-          for (const l of lines) over += intersection(face, l);
+          const x = Math.max(r.x, face.x - space), y = Math.max(r.y, face.y - space);
+          const zone = {
+            x, y,
+            w: Math.min(r.x + r.w, face.x + face.w + space) - x,
+            h: Math.min(r.y + r.h, face.y + face.h + space) - y,
+          };
+          let over = 0, near = 0;
+          for (const l of words) { over += intersection(face, l); near += intersection(zone, l); }
           faceCovered += Math.min(1, over / (face.w * face.h));
+          headCrowded += Math.min(1, near / (zone.w * zone.h));
         }
       }
       covered += hit;
@@ -271,6 +280,7 @@
     return {
       faceCovered, // total over all faces, 1 = one face fully hidden
       bareEdge: edges.reduce((sum, e, side) => sum + bareness(e, side < LEFT ? W : H), 0) / Math.max(W, H) ** 2,
+      headCrowded, // the same for the faces plus the space wanted around them
       textOverlap: textArea ? covered / textArea : 0,
       photoCovered: covered / area,
       worstCovered: worst,
@@ -306,6 +316,7 @@
     // Leaving the page or overlapping must cost more than anything it could gain.
     return (made.clash > 0.5 ? 1000 + 100 * made.clash / (page.W * page.H) : 0) +
       (m.faceCovered > 0 ? 0.5 + 6 * m.faceCovered : 0) +
+      (m.headCrowded > 0 ? 0.5 + 6 * m.headCrowded : 0) +
       // A sliver under the text is fine; a photo mostly hidden is not.
       0.6 * m.photoCovered + 5 * m.worstCovered ** 2 +
       10 * (m.offX + m.offY) +
@@ -377,6 +388,7 @@
    * @param {number[]} ratios  width / height of each photo
    * @param {{W,H,margin,gap,faces?:{x,y,w,h}[][],texts:{lines:{x,y,w,h}[],penalty?:number}[]}} options
    *   faces = optional, per photo: face boxes as fractions of the photo's size
+   *   headMargin = optional, how far the text should stay from faces inside a photo
    *   texts = the text box shapes to choose from, each as the boxes of its lines;
    *   penalty makes a shape less attractive (e.g. lines too long to read easily)
    * @param {number} seed  different seeds give different arrangements
@@ -391,6 +403,7 @@
     const pages = options.texts.map(({ lines, penalty }) => Object.assign({}, options, {
       penalty,
       weights,
+      words: lines,
       lines: lines.map(l => ({ x: l.x - p, y: l.y - p, w: l.w + 2 * p, h: l.h + 2 * p })),
     }));
     const score = (state, made) => cost(made, pages[state.text]);
@@ -431,8 +444,8 @@
     function search(start, change, build, most) {
       const best = { made: null, state: null, cost: Infinity };
       const steps = 6000 + 250 * Math.min(n, 30);
-      const faceCovered = () => !best.made || metrics(best.made.rects, pages[best.state.text]).faceCovered > 0;
-      for (let run = 0; run < RESTARTS || (run < most && faceCovered()); run++) {
+      const crowded = () => !best.made || metrics(best.made.rects, pages[best.state.text]).headCrowded > 0;
+      for (let run = 0; run < RESTARTS || (run < most && crowded()); run++) {
         let state = start(run);
         let current = cost(build(state, ratios, options), pages[state.text]);
         for (let step = 0; step < steps; step++) {

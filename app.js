@@ -8,7 +8,7 @@ const DEFAULTS = {
   font: 'Playfair Display', align: 'center', color: '#1b1b1b',
   bodySize: 14, textWidth: 52, autoWidth: true,
   glowSize: 1.6, glowBlur: 1.2,
-  orientation: 'portrait', margin: 0, gap: 3,
+  orientation: 'portrait', margin: 0, gap: 3, headMargin: 4,
   auto: true, seed: 1,
 };
 
@@ -87,7 +87,8 @@ async function withImages(placed) {
 async function load() {
   const keys = await store(kv => kv.getAllKeys(), 'readonly');
   for (const key of keys.filter(k => k.startsWith('page:'))) {
-    savedPages.push(await store(kv => kv.get(key), 'readonly'));
+    const page = await store(kv => kv.get(key), 'readonly');
+    savedPages.push({ ...page, settings: upgradeSettings(page.settings) });
   }
   savedPages.sort((a, b) => b.time - a.time);
   const doc = await store(kv => kv.get('doc'), 'readonly');
@@ -187,6 +188,7 @@ function renderPhotos() {
     });
     el.classList.toggle('selected', p.id === selectedId);
   });
+  renderHeads();
   $('empty').hidden = photos.length > 0;
   $('arrange').disabled = !photos.length;
   const chosen = find(selectedId);
@@ -198,6 +200,28 @@ function renderPhotos() {
     $('grip').style.top = Math.min(H, chosen.y + chosen.w / chosen.ratio) + 'mm';
   }
   $('undo').disabled = !history.length;
+}
+
+// Outlines the area kept clear around each face, for a moment after the slider moves.
+let headsTimer = 0;
+function showHeads() {
+  clearTimeout(headsTimer);
+  headsTimer = setTimeout(() => { headsTimer = 0; renderHeads(); }, 2500);
+  renderHeads();
+}
+
+function renderHeads() {
+  const space = settings.headMargin;
+  $('heads').replaceChildren(...(headsTimer ? photos : []).flatMap(p => (p.faces || []).map(f => {
+    const h = p.w / p.ratio, box = document.createElement('div');
+    const x = Math.max(p.x, p.x + f.x * p.w - space), y = Math.max(p.y, p.y + f.y * h - space);
+    Object.assign(box.style, {
+      left: x + 'mm', top: y + 'mm',
+      width: Math.min(p.x + p.w, p.x + (f.x + f.w) * p.w + space) - x + 'mm',
+      height: Math.min(p.y + h, p.y + (f.y + f.h) * h + space) - y + 'mm',
+    });
+    return box;
+  })));
 }
 
 /* ---------- layout ---------- */
@@ -243,9 +267,9 @@ function textShapes() {
 }
 
 function arrange() {
-  const { margin, gap, seed } = settings;
+  const { margin, gap, headMargin, seed } = settings;
   const texts = textShapes();
-  const { rects, text } = AutoLayout.autoLayout(photos.map(p => p.ratio), { ...pageSize(), margin, gap, texts, faces: photos.map(p => p.faces) }, seed);
+  const { rects, text } = AutoLayout.autoLayout(photos.map(p => p.ratio), { ...pageSize(), margin, gap, headMargin, texts, faces: photos.map(p => p.faces) }, seed);
   settings.textWidth = texts[text].width;
   renderSettings();
   photos = photos.map((p, i) => ({ ...p, x: rects[i].x, y: rects[i].y, w: rects[i].w }));
@@ -603,6 +627,7 @@ $('panel').addEventListener('input', async event => {
   settings[key] = type === 'checkbox' ? checked : type === 'range' ? Number(value) : value;
   if (key === 'textWidth') settings.autoWidth = false; // the user has picked a width
   renderSettings();
+  if (key === 'headMargin') showHeads();
   if (key === 'font') await loadFont();
   changed({ relayout: !['color', 'glowSize', 'glowBlur'].includes(key) });
 });
