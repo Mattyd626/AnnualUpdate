@@ -39,32 +39,67 @@ async function store(work, mode = 'readwrite') {
   });
 }
 
-const saveFailed = () => say('This browser could not save your page, so print it before closing the tab.');
+const saveFailed = () => say('This browser could not save your page. Print it or use Download to share before closing the tab.');
+
+// The page being worked on is kept automatically under 'doc'. Named copies are
+// kept under 'page:<id>'. Both refer to photos, which are stored once by id.
+let current = { id: null, name: '' }; // which saved page is open, if any
+let savedPages = [];                  // {id, name, time, settings, photos}, newest first
+
+const pageData = () => ({
+  settings: { ...settings },
+  photos: photos.map(({ id, ratio, faces, x, y, w }) => ({ id, ratio, faces, x, y, w })),
+});
+
+const writeDoc = () => store(kv => kv.put({ ...pageData(), current }, 'doc'));
 
 let saveTimer;
 function save() {
+  renderPages();
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const placed = photos.map(({ id, ratio, faces, x, y, w }) => ({ id, ratio, faces, x, y, w }));
-    store(kv => kv.put({ settings, photos: placed }, 'doc')).catch(saveFailed);
-  }, 300);
+  saveTimer = setTimeout(saveNow, 300);
+}
+
+function saveNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  return writeDoc().catch(saveFailed);
+}
+// Do not lose the last moment's work when the tab is closed or switched away from.
+document.addEventListener('visibilitychange', () => { if (document.hidden && saveTimer) saveNow(); });
+
+function upgradeSettings({ heading, headingSize, ...saved }) {
+  const result = { ...DEFAULTS, ...saved };
+  // Pages saved when there was a separate heading: keep it if it was customised.
+  if (heading && !/^\d{4}$/.test(heading)) result.body = `${heading}\n\n${result.body}`.trim();
+  return result;
+}
+
+async function withImages(placed) {
+  const result = [];
+  for (const p of placed) {
+    const saved = await store(kv => kv.get(p.id), 'readonly');
+    if (saved) result.push({ ...p, url: URL.createObjectURL(new Blob([saved.data], { type: saved.type })) });
+  }
+  return result;
 }
 
 async function load() {
+  const keys = await store(kv => kv.getAllKeys(), 'readonly');
+  for (const key of keys.filter(k => k.startsWith('page:'))) {
+    savedPages.push(await store(kv => kv.get(key), 'readonly'));
+  }
+  savedPages.sort((a, b) => b.time - a.time);
   const doc = await store(kv => kv.get('doc'), 'readonly');
-  if (!doc) return;
-  const { heading, headingSize, ...saved } = doc.settings;
-  settings = { ...DEFAULTS, ...saved };
-  // Pages saved when there was a separate heading: keep it if it was customised.
-  if (heading && !/^\d{4}$/.test(heading)) settings.body = `${heading}\n\n${settings.body}`.trim();
-  for (const p of doc.photos) {
-    const saved = await store(kv => kv.get(p.id), 'readonly');
-    if (saved) photos.push({ ...p, url: URL.createObjectURL(new Blob([saved.data], { type: saved.type })) });
+  if (doc) {
+    settings = upgradeSettings(doc.settings);
+    current = doc.current || current;
+    photos = await withImages(doc.photos);
   }
   // Removed photos are kept until the next visit so that Undo works.
-  const keep = new Set(['doc', ...photos.map(p => p.id)]);
-  const keys = await store(kv => kv.getAllKeys(), 'readonly');
-  await store(kv => { keys.filter(k => !keep.has(k)).forEach(k => kv.delete(k)); });
+  const keep = new Set([...photos, ...savedPages.flatMap(p => p.photos)].map(p => p.id));
+  const unused = keys.filter(k => k !== 'doc' && !k.startsWith('page:') && !keep.has(k));
+  await store(kv => { unused.forEach(k => kv.delete(k)); });
 }
 
 /* ---------- drawing ---------- */
@@ -339,7 +374,9 @@ addEventListener('drop', event => {
   $('desk').classList.remove('dropping');
   if (!event.dataTransfer.files.length) return;
   event.preventDefault();
-  addFiles(event.dataTransfer.files);
+  const page = [...event.dataTransfer.files].find(isPageFile);
+  if (page) importFile(page);
+  else addFiles(event.dataTransfer.files);
 });
 addEventListener('paste', event => { if (event.clipboardData.files.length) addFiles(event.clipboardData.files); });
 
@@ -588,18 +625,211 @@ function undo() {
 }
 $('undo').onclick = undo;
 
-$('reset').onclick = async () => {
-  if (!confirm('Remove all photos and text and start again? This cannot be undone.')) return;
-  clearTimeout(saveTimer);
+/* ---------- saved pages ---------- */
+
+const currentPage = () => savedPages.find(p => p.id === current.id);
+
+function hasUnsavedChanges() {
+  // Faces are left out: they can be filled in later without the page changing.
+  const text = page => JSON.stringify([page.settings, page.photos.map(({ faces, ...p }) => p)]);
+  const saved = currentPage();
+  if (saved) return saved.name !== current.name.trim() || text(saved) !== text(pageData());
+  return photos.length > 0 || settings.body.trim() !== '';
+}
+
+function renderPages() {
+  const unsaved = hasUnsavedChanges();
+  $('save').textContent = currentPage() && !unsaved ? 'Saved' : 'Save';
+  $('save-copy').hidden = !currentPage();
+  $('pages').replaceChildren(...savedPages.map(page => {
+    const item = document.createElement('li'), name = document.createElement('span'), when = document.createElement('small');
+    const open = page.id === current.id;
+    item.classList.toggle('current', open);
+    name.className = 'name';
+    const date = new Date(page.time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    when.textContent = open ? (unsaved ? 'Open, with unsaved changes' : 'Open') : date;
+    name.append(page.name, when);
+    const button = (label, action) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.setAttribute('aria-label', `${label} ${page.name}`);
+      b.onclick = action;
+      return b;
+    };
+    item.append(name);
+    if (!open || unsaved) item.append(button(open ? 'Revert' : 'Open', () => openSaved(page)));
+    item.append(button('Delete', () => deleteSaved(page)));
+    return item;
+  }));
+}
+
+function freeName(wanted, pages = savedPages) {
+  const taken = new Set(pages.map(p => p.name));
+  let name = wanted;
+  for (let n = 2; taken.has(name); n++) name = `${wanted} (${n})`;
+  return name;
+}
+
+async function savePage(asCopy) {
+  const id = !asCopy && currentPage() ? current.id : crypto.randomUUID();
+  const others = savedPages.filter(p => p.id !== id);
+  const name = freeName(current.name.trim() || 'Annual update', others);
+  const page = { id, name, time: Date.now(), ...pageData() };
+  try {
+    await store(kv => kv.put(page, 'page:' + id));
+  } catch { saveFailed(); return; }
+  savedPages = [page, ...others];
+  current = { id, name };
+  $('page-name').value = name;
+  renderPages();
+  await saveNow();
+  say(`Saved “${name}” in this browser.`);
+  // Ask the browser not to clear this site's data when disk space runs low.
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+}
+
+// Replaces the page on the desk.
+async function showPage(newSettings, newPhotos, newCurrent) {
   clearTimeout(arrangeTimer);
   photos.forEach(p => URL.revokeObjectURL(p.url));
   photos = [];
-  history.length = 0;
   selectedId = null;
-  settings = { ...DEFAULTS };
+  renderPhotos(); // drops the old images before their ids can be reused
+  photos = newPhotos;
+  settings = newSettings;
+  current = newCurrent;
+  history.length = 0;
+  $('page-name').value = current.name;
   renderSettings();
-  try { await store(kv => kv.clear()); } catch { /* nothing was saved */ }
+  await saveNow();
+  await loadFont();
   changed();
+  if (photos.some(p => !p.faces)) findMissingFaces();
+}
+
+const okToReplace = () => !hasUnsavedChanges() ||
+  confirm('The page you are working on has changes that are not in a saved page. Replace it and lose them?');
+
+async function openSaved(page) {
+  if (!okToReplace()) return;
+  try {
+    await showPage({ ...page.settings }, await withImages(page.photos), { id: page.id, name: page.name });
+  } catch { say('That page could not be opened.'); }
+}
+
+async function deleteSaved(page) {
+  if (!confirm(`Delete the saved page “${page.name}”? This cannot be undone.`)) return;
+  // Its photos are cleared on the next visit, unless another page uses them.
+  try { await store(kv => kv.delete('page:' + page.id)); } catch { say('That page could not be deleted.'); return; }
+  savedPages = savedPages.filter(p => p !== page);
+  if (current.id === page.id) current = { ...current, id: null };
+  save();
+}
+
+$('save').onclick = () => savePage(false);
+$('save-copy').onclick = () => savePage(true);
+$('page-name').oninput = event => { current.name = event.target.value; save(); };
+
+$('reset').onclick = async () => {
+  if (okToReplace()) await showPage({ ...DEFAULTS }, [], { id: null, name: '' });
+};
+
+/* ---------- sharing as a file ---------- */
+
+const FILE_FORMAT = 'annual-update-page';
+
+const toDataUrl = blob => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(blob);
+});
+
+$('export').onclick = async () => {
+  if (!photos.length && !settings.body.trim()) { say('There is nothing on the page to share yet.'); return; }
+  const name = current.name.trim() || 'Annual update';
+  try {
+    const page = pageData(), urls = photos.map(p => p.url), parts = [];
+    for (const [i, { id, ...p }] of page.photos.entries()) {
+      const image = await toDataUrl(await (await fetch(urls[i])).blob());
+      parts.push((i ? ',' : '') + JSON.stringify({ ...p, image }));
+    }
+    const head = JSON.stringify({ format: FILE_FORMAT, version: 1, name, settings: page.settings }).slice(0, -1);
+    const blob = new Blob([head, ',"photos":[', ...parts, ']}'], { type: 'application/json' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    const fileName = name.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60) || 'Annual update';
+    link.download = fileName + '.annualupdate.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    say(`Downloaded “${name}” (${(blob.size / 1e6).toFixed(1)} MB). Send that file to share the page.`);
+  } catch { say('The page could not be downloaded.'); }
+};
+
+// Shared files come from other people, so only take values the controls allow.
+function safeSettings(given) {
+  const result = { ...DEFAULTS };
+  for (const input of document.querySelectorAll('[data-set]')) {
+    const key = input.dataset.set, value = given && given[key];
+    if (typeof value !== typeof DEFAULTS[key]) continue;
+    if (input.type === 'range') {
+      if (Number.isFinite(value)) result[key] = Math.min(Number(input.max), Math.max(Number(input.min), value));
+    } else if (input.tagName === 'SELECT') {
+      if ([...input.options].some(o => o.value === value)) result[key] = value;
+    } else if (input.getAttribute('type') === 'color') { // .type says 'text' where there is no colour picker
+      if (/^#[0-9a-f]{6}$/i.test(value)) result[key] = value;
+    } else {
+      result[key] = value;
+    }
+  }
+  if (given && Number.isSafeInteger(given.seed)) result.seed = given.seed;
+  return result;
+}
+
+async function safePhoto(given) {
+  const match = /^data:(image\/(?:jpeg|png|webp|gif|avif|bmp));base64,/.exec(given.image);
+  const place = [given.x, given.y, given.w];
+  if (!match || !place.every(v => Number.isFinite(v) && Math.abs(v) < 2000) || given.w <= 0) throw new Error('bad photo');
+  const blob = await (await fetch(given.image)).blob();
+  const bitmap = await createImageBitmap(blob); // proves it really is an image
+  const ratio = bitmap.width / bitmap.height;
+  bitmap.close();
+  const isFace = f => f && [f.x, f.y, f.w, f.h].every(v => Number.isFinite(v) && v >= 0 && v <= 1);
+  const faces = Array.isArray(given.faces) && given.faces.every(isFace)
+    ? given.faces.map(({ x, y, w, h }) => ({ x, y, w, h })) : undefined;
+  return {
+    photo: { id: crypto.randomUUID(), url: URL.createObjectURL(blob), ratio, faces, x: given.x, y: given.y, w: given.w },
+    saved: { type: match[1], data: await blob.arrayBuffer() },
+  };
+}
+
+async function importFile(file) {
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+    if (data.format !== FILE_FORMAT || !Array.isArray(data.photos)) throw new Error('wrong format');
+  } catch { say(`“${file.name}” is not an Annual Update page.`); return; }
+  if (data.version !== 1) { say('That file was made by a newer version. Refresh this site and try again.'); return; }
+  if (!okToReplace()) return;
+  say('Importing…');
+  const added = [];
+  let failed = 0, unsaved = false;
+  for (const given of data.photos) {
+    try { added.push(await safePhoto(given)); } catch { failed++; }
+  }
+  try { await store(kv => { added.forEach(a => kv.put(a.saved, a.photo.id)); }); } catch { unsaved = true; }
+  const name = freeName(String(data.name || 'Annual update').slice(0, 80));
+  await showPage(safeSettings(data.settings), added.map(a => a.photo), { id: null, name });
+  if (unsaved) saveFailed();
+  else say(`Imported “${name}”. Press Save to keep it with your saved pages.` + (failed ? ` ${failed} photo${failed > 1 ? 's' : ''} could not be read.` : ''));
+}
+
+const isPageFile = file => /\.json$/i.test(file.name) || file.type === 'application/json';
+$('import').onclick = () => $('import-file').click();
+$('import-file').onchange = event => {
+  const [file] = event.target.files;
+  if (file) importFile(file);
+  event.target.value = '';
 };
 
 $('print').onclick = () => print();
@@ -611,8 +841,10 @@ const loadFont = () => document.fonts.load(`500 20px "${settings.font}"`).catch(
 
 (async () => {
   try { await load(); } catch { saveFailed(); }
+  $('page-name').value = current.name;
   renderSettings();
   renderPhotos();
+  renderPages();
   new ResizeObserver(fit).observe($('desk'));
   await loadFont();
   checkPage();
