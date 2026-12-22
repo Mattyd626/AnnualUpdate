@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Annual Update</title>
+<meta name="description" content="Make a printable A4 page of your year: photos around the edge, your words in the middle.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%231f5c4d'/%3E%3Cpath d='M8 5h16v22H8z' fill='%23fff'/%3E%3Cpath d='M10 7h7v6h-7zM18 19h4v6h-4zM10 19h7v6h-7zM18 7h4v6h-4z' fill='%23e8b931'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Cormorant+Garamond:wght@500;700&family=Fredoka:wght@400;600&family=Karla:wght@400;600;700&family=Playfair+Display:wght@400;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="desk">
+  <div id="sheet-frame">
+    <div id="sheet">
+      <div id="photos"></div>
+      <div id="empty" class="screen-only">Drop photos anywhere on this page</div>
+      <div id="text">
+        <div class="copy glow" aria-hidden="true"><div class="heading"></div><div class="body"></div></div>
+        <div class="copy ink"><div class="heading"></div><div class="body"></div></div>
+      </div>
+      <div id="grip" hidden></div>
+    </div>
+  </div>
+</main>
+
+<aside id="panel">
+  <header>
+    <h1>Annual Update</h1>
+    <p>Your year on one A4 page. Photos stay in this browser and are never uploaded.</p>
+  </header>
+
+  <section>
+    <h2>Photos</h2>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+    <button id="add" class="wide">Add photos</button>
+    <button id="arrange" class="wide primary">Auto layout</button>
+    <label class="check"><input type="checkbox" data-set="auto"> Rearrange when I change something</label>
+    <div class="row" id="selected" hidden>
+      <button id="front">Bring to front</button>
+      <button id="back">Send to back</button>
+      <button id="remove">Remove photo</button>
+    </div>
+    <p class="hint">Press Auto layout again for a different arrangement. Drag a photo to move it, or drag its corner to resize.</p>
+  </section>
+
+  <section>
+    <h2>Words</h2>
+    <label>Heading <input type="text" data-set="heading"></label>
+    <label>About the year <textarea data-set="body" rows="7" placeholder="What happened this year?"></textarea></label>
+    <div class="pair">
+      <label>Font
+        <select data-set="font">
+          <option>Playfair Display</option>
+          <option>Cormorant Garamond</option>
+          <option>Karla</option>
+          <option>Fredoka</option>
+          <option>Caveat</option>
+        </select>
+      </label>
+      <label>Align
+        <select data-set="align">
+          <option value="center">Centre</option>
+          <option value="left">Left</option>
+          <option value="right">Right</option>
+          <option value="justify">Justified</option>
+        </select>
+      </label>
+    </div>
+    <label class="slide">Heading size <output></output><input type="range" data-set="headingSize" data-unit="pt" min="16" max="140"></label>
+    <label class="slide">Text size <output></output><input type="range" data-set="bodySize" data-unit="pt" min="8" max="36" step="0.5"></label>
+    <label class="slide">Text width <output></output><input type="range" data-set="textWidth" data-unit="%" min="25" max="92"></label>
+    <label class="inline">Text colour <input type="color" data-set="color"></label>
+  </section>
+
+  <section>
+    <h2>White glow behind text</h2>
+    <label class="slide">Thickness <output></output><input type="range" data-set="glowSize" data-unit="mm" min="0" max="5" step="0.1"></label>
+    <label class="slide">Blur <output></output><input type="range" data-set="glowBlur" data-unit="mm" min="0" max="4" step="0.1"></label>
+  </section>
+
+  <section>
+    <h2>Page</h2>
+    <label>Orientation
+      <select data-set="orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
+    </label>
+    <label class="slide">Edge margin <output></output><input type="range" data-set="margin" data-unit="mm" min="0" max="25"></label>
+    <label class="slide">Gap between photos <output></output><input type="range" data-set="gap" data-unit="mm" min="0" max="12" step="0.5"></label>
+  </section>
+
+  <footer>
+    <p id="status" role="status"></p>
+    <button id="print" class="wide primary">Print or save as PDF</button>
+    <div class="row">
+      <button id="undo" disabled>Undo</button>
+      <button id="reset">Start over</button>
+    </div>
+  </footer>
+</aside>
+<script src="layout.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

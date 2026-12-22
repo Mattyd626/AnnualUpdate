@@ -1,0 +1,152 @@
+/* The workspace is a green cutting mat (10mm grid, to scale) with the sheet on it. */
+:root {
+  --mat: #1f5c4d;
+  --mat-line: #35715f;
+  --mat-dark: #164438;
+  --yellow: #e8b931;
+  --panel: #f3f6f4;
+  --ink: #17241f;
+  --muted: #51635b;
+  --line: #c6d1cb;
+  --scale: 1;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  font: 400 15px/1.45 Karla, system-ui, sans-serif;
+  color: var(--ink);
+}
+
+/* ---------- desk and sheet ---------- */
+#desk {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background-color: var(--mat);
+  background-image: linear-gradient(var(--mat-line) 1px, transparent 1px), linear-gradient(90deg, var(--mat-line) 1px, transparent 1px);
+  background-size: calc(10mm * var(--scale)) calc(10mm * var(--scale));
+  background-position: center;
+}
+#desk.dropping { box-shadow: inset 0 0 0 6px var(--yellow); }
+#sheet-frame { width: calc(var(--w) * var(--scale)); height: calc(var(--h) * var(--scale)); }
+#sheet {
+  position: relative;
+  width: var(--w);
+  height: var(--h);
+  overflow: hidden;
+  background: #fff;
+  transform: scale(var(--scale));
+  transform-origin: 0 0;
+  box-shadow: 0 1mm 5mm rgb(0 0 0 / .3);
+}
+#photos { position: absolute; inset: 0; isolation: isolate; }
+.photo { position: absolute; cursor: grab; touch-action: none; outline: none; }
+.photo img { display: block; width: 100%; height: 100%; pointer-events: none; user-select: none; }
+.photo:active { cursor: grabbing; }
+.photo.selected, .photo:focus-visible { outline: calc(2px / var(--scale)) solid var(--yellow); }
+/* Outside #photos so a photo stacked on top cannot cover it. */
+#grip {
+  position: absolute;
+  width: 22px; height: 22px;
+  transform: translate(-100%, -100%) scale(calc(1 / var(--scale)));
+  transform-origin: 100% 100%;
+  background: var(--yellow);
+  border: 3px solid #fff;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+#empty {
+  position: absolute;
+  inset: 12mm 12mm auto;
+  padding: 22mm 0;
+  text-align: center;
+  font-size: 6mm;
+  color: var(--muted);
+  border: .5mm dashed var(--line);
+}
+
+/* Two copies of the text share one grid cell: blurred white below, ink above. */
+#text {
+  position: absolute;
+  top: 50%; left: 50%;
+  width: var(--text-width);
+  transform: translate(-50%, -50%);
+  display: grid;
+  pointer-events: none;
+  font-family: var(--font), serif;
+  text-align: var(--align);
+  color: var(--text-color);
+}
+.copy { grid-area: 1 / 1; min-width: 0; white-space: pre-wrap; overflow-wrap: break-word; }
+.heading { font-size: var(--heading-size); font-weight: 700; line-height: 1.1; }
+.body { font-size: var(--body-size); font-weight: 500; line-height: 1.4; }
+.heading:not(:empty) + .body:not(:empty) { margin-top: 3mm; }
+.glow {
+  color: #fff;
+  -webkit-text-stroke: calc(2 * var(--glow-size)) #fff;
+  filter: blur(var(--glow-blur));
+}
+/* A filter creates a stacking context, so without this the glow paints over the ink. */
+.ink { position: relative; z-index: 1; }
+
+/* ---------- panel ---------- */
+#panel { overflow-y: auto; background: var(--panel); display: flex; flex-direction: column; }
+#panel header, #panel section { padding: 18px 20px; border-bottom: 1px solid var(--line); }
+#panel p { margin: 0; }
+h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: -.02em; }
+h2 { margin: 0 0 12px; font-size: 16px; }
+#panel header p, .hint { color: var(--muted); font-size: 14px; }
+label { display: block; margin-bottom: 12px; font-weight: 600; font-size: 14px; }
+label:last-child { margin-bottom: 0; }
+.slide output { float: right; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+.check, .inline { display: flex; align-items: center; gap: 8px; }
+.check { font-weight: 400; margin: 10px 0; }
+.pair { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; }
+input, select, textarea, button { font: inherit; color: inherit; accent-color: var(--mat); }
+input[type=text], select, textarea {
+  display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
+  font-weight: 400; font-size: 15px;
+  background: #fff; border: 1px solid #8a9b93; border-radius: 4px;
+}
+textarea { resize: vertical; }
+input[type=range] { display: block; width: 100%; margin: 6px 0 0; }
+input[type=color] { width: 44px; height: 28px; padding: 2px; }
+button {
+  padding: 9px 12px; font-weight: 600; cursor: pointer;
+  background: #fff; border: 1px solid #8a9b93; border-radius: 4px;
+}
+button:hover:not(:disabled) { border-color: var(--mat-dark); background: #e8efeb; }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--mat); border-color: var(--mat); color: #fff; }
+button.primary:hover:not(:disabled) { background: var(--mat-dark); }
+.wide { width: 100%; }
+.wide + .wide { margin-top: 8px; }
+.row { display: flex; gap: 8px; }
+.row button { flex: 1; font-size: 14px; padding: 7px 6px; }
+#selected { margin-bottom: 10px; }
+:is(button, input, select, textarea):focus-visible { outline: 3px solid var(--yellow); outline-offset: 1px; }
+#panel footer {
+  position: sticky; bottom: 0; margin-top: auto; padding: 12px 20px;
+  background: var(--panel); border-top: 1px solid var(--line);
+}
+#panel footer .row { margin-top: 8px; }
+#status:not(:empty) { margin-bottom: 8px; font-size: 14px; }
+
+@media (max-width: 800px) {
+  body { height: auto; display: block; }
+  #desk { height: 62dvh; position: sticky; top: 0; z-index: 1; }
+}
+
+/* ---------- print: only the sheet, at true size (@page is set in app.js) ---------- */
+@media print {
+  html, body { display: block; width: var(--w); height: var(--h); margin: 0; overflow: hidden; background: #fff; }
+  #panel, .screen-only, #grip { display: none !important; }
+  #desk { display: block; position: static; width: var(--w); height: var(--h); background: none; }
+  #sheet-frame { width: auto; height: auto; }
+  #sheet { transform: none; box-shadow: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .photo { outline: none !important; }
+}

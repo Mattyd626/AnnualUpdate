@@ -1,0 +1,23 @@
+# Annual Update
+
+Make a printable A4 page of your year: photos around the edge, your words in the middle.
+
+**Use it:** https://mattyd626.github.io/AnnualUpdate/
+
+- Add photos with the button, by dragging them onto the page, or by pasting.
+- **Auto layout** arranges them without cropping: balanced about the centre of the page and clear of the text. Press it again for another arrangement.
+- Drag photos to move them, or drag the yellow corner to resize.
+- The text sits on a blurred white copy of itself, so it stays readable over photos.
+- **Print or save as PDF** gives one A4 page. In the print dialog, use paper size A4 and scale 100%.
+
+Photos and text are saved in your browser only. Nothing is uploaded.
+
+## Development
+
+Plain HTML, CSS and JavaScript with no build step. Open `index.html`, or serve the folder.
+
+- `layout.js`: the auto layout algorithm (pure geometry, explained at the top of the file)
+- `app.js`: everything else
+- `node --test`: layout tests
+
+GitHub Pages serves the root of the `main` branch.

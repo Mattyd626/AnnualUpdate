@@ -1,0 +1,294 @@
+/*
+ * Auto layout. Pure geometry, no DOM; all units are millimetres.
+ *
+ * Photos are never cropped. They are grouped into four blocks (top, bottom,
+ * left, right) that sit around the text. Each block is a "slicing tree": pairs
+ * of photos/groups placed side by side or stacked, sized so their edges line up
+ * exactly. Simulated annealing then shuffles photos between blocks and reshapes
+ * the trees to minimise cost(), which weighs text overlap, balance about the
+ * page centre, unused space, and uneven photo sizes.
+ */
+(function (root) {
+  'use strict';
+
+  const TOP = 0, BOTTOM = 1, LEFT = 2, RIGHT = 3;
+  const RESTARTS = 8;
+  const TEXT_PADDING = 4;
+
+  function rng(seed) { // mulberry32
+    let a = (seed * 2654435761) >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /* ---------- slicing trees: leaf {i} or node {stack, a, b} ---------- */
+
+  const clone = n => !n ? null : n.a
+    ? { stack: n.stack, a: clone(n.a), b: clone(n.b) }
+    : { i: n.i };
+
+  function collect(n, out) {
+    if (!n) return out;
+    out.push(n);
+    if (n.a) { collect(n.a, out); collect(n.b, out); }
+    return out;
+  }
+
+  // With fixed gaps, a tree's height is linear in its width: h = k*w + c.
+  function measure(n, ratios, gap) {
+    if (!n.a) { n.k = 1 / ratios[n.i]; n.c = 0; return; }
+    const { a, b } = n;
+    measure(a, ratios, gap);
+    measure(b, ratios, gap);
+    if (n.stack) {
+      n.k = a.k + b.k;
+      n.c = a.c + b.c + gap;
+    } else {
+      n.k = 1 / (1 / a.k + 1 / b.k);
+      n.c = (a.c / a.k + b.c / b.k - gap) * n.k;
+    }
+  }
+
+  function place(n, x, y, w, out) {
+    const h = n.k * w + n.c;
+    if (!n.a) { out[n.i] = { x, y, w, h }; return; }
+    if (n.stack) {
+      place(n.a, x, y, w, out);
+      place(n.b, x, y + n.a.k * w + n.a.c + out.gap, w, out);
+    } else {
+      const wa = (h - n.a.c) / n.a.k;
+      place(n.a, x, y, wa, out);
+      place(n.b, x + wa + out.gap, y, w - wa - out.gap, out);
+    }
+  }
+
+  /* ---------- turning a candidate into rectangles ---------- */
+
+  function compose(state, ratios, page) {
+    const { W, H, margin: m, gap } = page;
+    const [top, bottom, left, right] = state.blocks;
+    const s = state.scale;
+    const rects = [];
+    rects.gap = gap;
+    const blocks = [];
+    for (const t of state.blocks) if (t) measure(t, ratios, gap);
+
+    const widthFor = (t, h) => (h - t.c) / t.k;
+    const heightFor = (t, w) => t.k * w + t.c;
+    const add = (t, x, y, w, h) => {
+      blocks.push({ x, y, w, h });
+      place(t, x, y, w, rects);
+    };
+
+    // The primary pair spans the page; the other pair fits in what is left.
+    let x0 = m, x1 = W - m, y0 = m, y1 = H - m;
+    const rows = () => {
+      const span = x1 - x0;
+      let a = 0, b = 0;
+      if (top) { const w = span * s[TOP]; a = heightFor(top, w); add(top, x0 + (span - w) / 2, y0, w, a); }
+      if (bottom) { const w = span * s[BOTTOM]; b = heightFor(bottom, w); add(bottom, x0 + (span - w) / 2, y1 - b, w, b); }
+      if (top) y0 += a + gap;
+      if (bottom) y1 -= b + gap;
+    };
+    const cols = () => {
+      const span = y1 - y0;
+      let a = 0, b = 0;
+      if (left) { const h = span * s[LEFT]; a = widthFor(left, h); add(left, x0, y0 + (span - h) / 2, a, h); }
+      if (right) { const h = span * s[RIGHT]; b = widthFor(right, h); add(right, x1 - b, y0 + (span - h) / 2, b, h); }
+      if (left) x0 += a + gap;
+      if (right) x1 -= b + gap;
+    };
+    if (state.rowsFirst) {
+      rows();
+      if ((left || right) && y1 - y0 < 10) return null;
+      cols();
+    } else {
+      cols();
+      if ((top || bottom) && x1 - x0 < 10) return null;
+      rows();
+    }
+    for (const r of rects) if (!(r.w > 3 && r.h > 3)) return null;
+    return { rects, blocks };
+  }
+
+  /* ---------- scoring ---------- */
+
+  const intersection = (a, b) =>
+    Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
+    Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+
+  function metrics(rects, page) {
+    const { W, H, lines } = page;
+    const textArea = lines.reduce((sum, l) => sum + l.w * l.h, 0);
+    let area = 0, mx = 0, my = 0, covered = 0, worst = 0, logs = 0, logs2 = 0;
+    for (const r of rects) {
+      const a = r.w * r.h;
+      let hit = 0;
+      for (const l of lines) hit += intersection(r, l);
+      area += a;
+      mx += a * (r.x + r.w / 2);
+      my += a * (r.y + r.h / 2);
+      covered += hit;
+      worst = Math.max(worst, hit / a);
+      const lg = Math.log(a);
+      logs += lg;
+      logs2 += lg * lg;
+    }
+    const n = rects.length;
+    return {
+      textOverlap: textArea ? covered / textArea : 0,
+      photoCovered: covered / area,
+      worstCovered: worst,
+      offX: Math.abs(mx / area / W - 0.5),
+      offY: Math.abs(my / area / H - 0.5),
+      fill: area / Math.max(W * H - textArea, W * H * 0.2),
+      unevenness: Math.max(0, logs2 / n - (logs / n) ** 2),
+    };
+  }
+
+  function cost(made, page) {
+    if (!made) return 1000;
+    const { blocks, rects } = made;
+    const pageArea = page.W * page.H;
+    let clash = 0;
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      const inner = { x: page.margin, y: page.margin, w: page.W - 2 * page.margin, h: page.H - 2 * page.margin };
+      clash += b.w * b.h - intersection(b, inner);
+      for (let j = 0; j < i; j++) {
+        // Grow by the gap so neighbouring blocks also keep their distance.
+        const g = page.gap - 0.01;
+        const o = blocks[j];
+        clash += intersection({ x: b.x - g, y: b.y - g, w: b.w + 2 * g, h: b.h + 2 * g }, o);
+      }
+    }
+    const m = metrics(rects, page);
+    return (clash > 0.5 ? 5 + 60 * clash / pageArea : 0) +
+      4 * m.textOverlap + 1.5 * m.worstCovered +
+      10 * (m.offX + m.offY) +
+      2 * (1 - m.fill) +
+      0.7 * m.unevenness;
+  }
+
+  /* ---------- search ---------- */
+
+  function insertLeaf(state, block, leaf, rand) {
+    const tree = state.blocks[block];
+    if (!tree) { state.blocks[block] = leaf; return; }
+    const nodes = collect(tree, []);
+    const at = nodes[Math.floor(rand() * nodes.length)];
+    const old = Object.assign({}, at);
+    delete at.i;
+    at.stack = rand() < 0.5;
+    [at.a, at.b] = rand() < 0.5 ? [old, leaf] : [leaf, old];
+  }
+
+  function removeLeaf(state, index) {
+    const strip = n => {
+      if (!n) return null;
+      if (!n.a) return n.i === index ? null : n;
+      n.a = strip(n.a);
+      n.b = strip(n.b);
+      return !n.a ? n.b : !n.b ? n.a : n;
+    };
+    state.blocks = state.blocks.map(strip);
+  }
+
+  function mutate(old, n, rand) {
+    const state = { rowsFirst: old.rowsFirst, scale: old.scale.slice(), blocks: old.blocks.map(clone) };
+    const pick = rand();
+    const all = [];
+    for (const t of state.blocks) collect(t, all);
+    if (pick < 0.35) {
+      const i = Math.floor(rand() * n);
+      removeLeaf(state, i);
+      const b = Math.floor(rand() * 4);
+      if (!state.blocks[b]) state.scale[b] = 0.25 + 0.75 * rand();
+      insertLeaf(state, b, { i }, rand);
+    } else if (pick < 0.55) {
+      const leaves = all.filter(x => !x.a);
+      const p = leaves[Math.floor(rand() * n)], q = leaves[Math.floor(rand() * n)];
+      [p.i, q.i] = [q.i, p.i];
+    } else if (pick < 0.72) {
+      const nodes = all.filter(x => x.a);
+      if (nodes.length) { const p = nodes[Math.floor(rand() * nodes.length)]; p.stack = !p.stack; }
+    } else if (pick < 0.95) {
+      const b = Math.floor(rand() * 4);
+      state.scale[b] = rand() < 0.3 ? 1 : Math.min(1, Math.max(0.25, state.scale[b] + (rand() - 0.5) * 0.3));
+    } else if (pick < 0.98) {
+      state.rowsFirst = !state.rowsFirst;
+    } else {
+      const a = Math.floor(rand() * 4), b = Math.floor(rand() * 4);
+      [state.blocks[a], state.blocks[b]] = [state.blocks[b], state.blocks[a]];
+    }
+    return state;
+  }
+
+  /**
+   * @param {number[]} ratios  width / height of each photo
+   * @param {{W,H,margin,gap,lines:{x,y,w,h}[]}} options  lines = boxes of each text line
+   * @param {number} seed  different seeds give different arrangements
+   * @returns {{x,y,w,h}[]} one rectangle per photo, same order as ratios
+   */
+  function autoLayout(ratios, options, seed = 1) {
+    const n = ratios.length;
+    if (!n) return [];
+    const p = TEXT_PADDING;
+    const page = Object.assign({}, options, {
+      lines: options.lines.map(l => ({ x: l.x - p, y: l.y - p, w: l.w + 2 * p, h: l.h + 2 * p })),
+    });
+    const rand = rng(seed);
+    const steps = 6000 + 250 * Math.min(n, 30);
+    let best = null, bestState = null, bestCost = Infinity;
+
+    for (let run = 0; run < RESTARTS; run++) {
+      let state = { rowsFirst: run % 2 === 0, scale: [1, 1, 1, 1], blocks: [null, null, null, null] };
+      const order = ratios.map((_, i) => i);
+      for (let i = n - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      order.forEach((i, at) => insertLeaf(state, at % 4, { i }, rand));
+      let current = cost(compose(state, ratios, page), page);
+
+      for (let step = 0; step < steps; step++) {
+        const heat = 0.6 * Math.pow(0.004, step / steps);
+        const next = mutate(state, n, rand);
+        const made = compose(next, ratios, page);
+        const c = cost(made, page);
+        if (c <= current || rand() < Math.exp((current - c) / heat)) {
+          state = next;
+          current = c;
+          if (c < bestCost) { bestCost = c; best = made; bestState = next; }
+        }
+      }
+    }
+    // Prefer blocks that reach the margins exactly over ones that nearly do.
+    for (let b = 0; best && b < 4; b++) {
+      if (!bestState.blocks[b] || bestState.scale[b] === 1) continue;
+      const next = Object.assign({}, bestState, { scale: bestState.scale.map((v, i) => i === b ? 1 : v) });
+      const made = compose(next, ratios, page), c = cost(made, page);
+      if (c < bestCost + 0.08) { best = made; bestState = next; bestCost = c; }
+    }
+    // Only reachable if nothing fits at all (absurd margins): use a plain grid.
+    if (!best) return grid(ratios, options);
+    return Array.from(best.rects, r => ({ x: r.x, y: r.y, w: r.w, h: r.h }));
+  }
+
+  function grid(ratios, { W, H }) {
+    const cols = Math.ceil(Math.sqrt(ratios.length));
+    const rows = Math.ceil(ratios.length / cols);
+    const cw = W / cols, ch = H / rows;
+    return ratios.map((r, i) => {
+      const w = Math.min(cw, ch * r) * 0.9, h = w / r;
+      return { x: (i % cols + 0.5) * cw - w / 2, y: (Math.floor(i / cols) + 0.5) * ch - h / 2, w, h };
+    });
+  }
+
+  root.AutoLayout = { autoLayout, metrics };
+  if (typeof module !== 'undefined') module.exports = root.AutoLayout;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
