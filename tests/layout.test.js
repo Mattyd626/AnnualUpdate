@@ -60,3 +60,15 @@ test('penalty discourages a shape', () => {
   const options = { ...page(portrait, 0, 0), texts: [{ lines, penalty: 3 }, { lines }] };
   assert.equal(autoLayout(SHAPES, options, 1).text, 1);
 });
+test('text stays off faces even when it has to cover photos', () => {
+  const { lines } = page(portrait, 180, 200); // text over most of the page
+  const faces = [[{ x: 0.35, y: 0.05, w: 0.3, h: 0.25 }], [{ x: 0.1, y: 0.6, w: 0.2, h: 0.3 }], []];
+  const options = { ...page(portrait, 0, 0), texts: [{ lines }], faces };
+  for (const seed of [1, 2, 3]) {
+    const { rects } = autoLayout([0.75, 1.5, 1.33], options, seed);
+    assert.ok(metrics(rects, { ...options, lines }).faceCovered < 0.02);
+    for (const r of rects) {
+      assert.ok(r.x > 7.9 && r.y > 7.9 && r.x + r.w < 202.1 && r.y + r.h < 289.1, 'without leaving the page');
+    }
+  }
+});

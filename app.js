@@ -13,7 +13,7 @@ const DEFAULTS = {
 };
 
 let settings = { ...DEFAULTS };
-let photos = [];        // {id, url, ratio, x, y, w} in mm; array order is stacking order
+let photos = [];        // {id, url, ratio, faces, x, y, w} in mm; array order is stacking order
 let selectedId = null;
 const history = [];     // earlier {photos, textWidth}, for Undo
 
@@ -45,7 +45,7 @@ let saveTimer;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    const placed = photos.map(({ id, ratio, x, y, w }) => ({ id, ratio, x, y, w }));
+    const placed = photos.map(({ id, ratio, faces, x, y, w }) => ({ id, ratio, faces, x, y, w }));
     store(kv => kv.put({ settings, photos: placed }, 'doc')).catch(saveFailed);
   }, 300);
 }
@@ -183,14 +183,28 @@ function textShapes() {
 function arrange() {
   const { margin, gap, seed } = settings;
   const texts = textShapes();
-  const { rects, text } = AutoLayout.autoLayout(photos.map(p => p.ratio), { ...pageSize(), margin, gap, texts }, seed);
+  const { rects, text } = AutoLayout.autoLayout(photos.map(p => p.ratio), { ...pageSize(), margin, gap, texts, faces: photos.map(p => p.faces) }, seed);
   settings.textWidth = texts[text].width;
   renderSettings();
   photos = photos.map((p, i) => ({ ...p, x: rects[i].x, y: rects[i].y, w: rects[i].w }));
 }
 
-function checkText() {
-  say(offPage(textLines()) ? 'The text runs off the page. Make it smaller or wider.' : '');
+// Is any face behind the text, or behind a photo stacked above its own?
+function faceHidden() {
+  const covers = (o, x, y, w, h) =>
+    Math.min(x + w, o.x + o.w) - Math.max(x, o.x) > w * 0.1 && Math.min(y + h, o.y + o.h) - Math.max(y, o.y) > h * 0.1;
+  const lines = textLines();
+  return photos.some((p, i) => (p.faces || []).some(f => {
+    const h = p.w / p.ratio;
+    const face = [p.x + f.x * p.w, p.y + f.y * h, f.w * p.w, f.h * h];
+    return lines.some(l => covers(l, ...face)) ||
+      photos.slice(i + 1).some(o => covers({ ...o, h: o.w / o.ratio }, ...face));
+  }));
+}
+
+function checkPage() {
+  say(offPage(textLines()) ? 'The text runs off the page. Make it smaller or wider.'
+    : faceHidden() ? 'A face is partly covered. Move that photo, press Auto layout, or make the text smaller.' : '');
 }
 
 const remember = () => {
@@ -201,11 +215,11 @@ const remember = () => {
 let arrangeTimer;
 function changed({ relayout = false } = {}) {
   renderPhotos();
-  checkText();
+  checkPage();
   save();
   clearTimeout(arrangeTimer);
   if (relayout && settings.auto && photos.length) {
-    arrangeTimer = setTimeout(() => { arrange(); renderPhotos(); checkText(); save(); }, 150);
+    arrangeTimer = setTimeout(() => { arrange(); renderPhotos(); checkPage(); save(); }, 150);
   }
 }
 
@@ -239,13 +253,32 @@ async function readPhoto(file) {
   return { saved, id: crypto.randomUUID(), url: URL.createObjectURL(blob), ratio: width / height };
 }
 
+const NO_FACES = 'Face detection could not run, so check that no faces are covered.';
+
+// Photos saved before face detection existed, or while it could not load.
+async function findMissingFaces() {
+  for (const { id, url } of photos.filter(p => !p.faces)) {
+    try {
+      const faces = await findFaces(await (await fetch(url)).blob());
+      const p = find(id);
+      if (p) p.faces = faces;
+    } catch { say(NO_FACES); return; }
+  }
+  checkPage();
+  save();
+}
+
 async function addFiles(files) {
   files = [...files];
   if (!files.length) return;
   const added = [], failed = [];
+  let noFaces = false;
   for (const file of files) {
     say(`Adding photo ${added.length + failed.length + 1} of ${files.length}…`);
-    try { added.push(await readPhoto(file)); } catch { failed.push(file.name); }
+    let photo;
+    try { photo = await readPhoto(file); } catch { failed.push(file.name); continue; }
+    added.push(photo);
+    try { photo.faces = await findFaces(file); } catch { noFaces = true; }
   }
   let unsaved = false;
   if (added.length) {
@@ -263,6 +296,7 @@ async function addFiles(files) {
   changed();
   if (failed.length) say(`Could not open ${failed.join(', ')}. Convert to JPEG or PNG and try again.`);
   else if (unsaved) saveFailed();
+  else if (noFaces) say(NO_FACES);
 }
 
 $('add').onclick = () => $('file').click();
@@ -443,5 +477,6 @@ const loadFont = () => document.fonts.load(`500 20px "${settings.font}"`).catch(
   renderPhotos();
   new ResizeObserver(fit).observe($('desk'));
   await loadFont();
-  checkText();
+  checkPage();
+  if (photos.some(p => !p.faces)) await findMissingFaces();
 })();

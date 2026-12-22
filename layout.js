@@ -5,7 +5,7 @@
  * left, right) that sit around the text. Each block is a "slicing tree": pairs
  * of photos/groups placed side by side or stacked, sized so their edges line up
  * exactly. Simulated annealing then shuffles photos between blocks and reshapes
- * the trees to minimise cost(), which weighs text overlap, balance about the
+ * the trees to minimise cost(), which weighs text overlap (above all over faces), balance about the
  * page centre, unused space, and uneven photo sizes. The caller can offer several
  * shapes for the text box; the search picks one along with the arrangement.
  */
@@ -14,6 +14,7 @@
 
   const TOP = 0, BOTTOM = 1, LEFT = 2, RIGHT = 3;
   const RESTARTS = 8;
+  const MAX_RESTARTS = 24; // when a face is still covered
   const TEXT_PADDING = 4;
 
   function rng(seed) { // mulberry32
@@ -125,34 +126,44 @@
   function metrics(rects, page) {
     const { W, H, lines } = page;
     const textArea = lines.reduce((sum, l) => sum + l.w * l.h, 0);
+    let faceCovered = 0;
     let area = 0, mx = 0, my = 0, covered = 0, worst = 0, logs = 0, logs2 = 0;
-    for (const r of rects) {
+    rects.forEach((r, i) => {
       const a = r.w * r.h;
       let hit = 0;
       for (const l of lines) hit += intersection(r, l);
       area += a;
       mx += a * (r.x + r.w / 2);
       my += a * (r.y + r.h / 2);
+      if (hit && page.faces) {
+        for (const f of page.faces[i] || []) {
+          const face = { x: r.x + f.x * r.w, y: r.y + f.y * r.h, w: f.w * r.w, h: f.h * r.h };
+          let over = 0;
+          for (const l of lines) over += intersection(face, l);
+          faceCovered += Math.min(1, over / (face.w * face.h));
+        }
+      }
       covered += hit;
       worst = Math.max(worst, hit / a);
       const lg = Math.log(a);
       logs += lg;
       logs2 += lg * lg;
-    }
+    });
     const n = rects.length;
     return {
+      faceCovered, // total over all faces, 1 = one face fully hidden
       textOverlap: textArea ? covered / textArea : 0,
       photoCovered: covered / area,
       worstCovered: worst,
       offX: Math.abs(mx / area / W - 0.5),
       offY: Math.abs(my / area / H - 0.5),
-      fill: area / Math.max(W * H - textArea, W * H * 0.2),
+      fill: (area - covered) / Math.max(W * H - textArea, W * H * 0.2),
       unevenness: Math.max(0, logs2 / n - (logs / n) ** 2),
     };
   }
 
   function cost(made, page) {
-    if (!made) return 1000;
+    if (!made) return 5000;
     const { blocks, rects } = made;
     const pageArea = page.W * page.H;
     let clash = 0;
@@ -168,7 +179,9 @@
       }
     }
     const m = metrics(rects, page);
-    return (clash > 0.5 ? 5 + 60 * clash / pageArea : 0) +
+    // Leaving the page or overlapping must cost more than anything it could gain.
+    return (clash > 0.5 ? 1000 + 100 * clash / pageArea : 0) +
+      (m.faceCovered > 0 ? 0.5 + 6 * m.faceCovered : 0) +
       4 * m.textOverlap + 1.5 * m.worstCovered +
       10 * (m.offX + m.offY) +
       2 * (1 - m.fill) +
@@ -235,7 +248,8 @@
 
   /**
    * @param {number[]} ratios  width / height of each photo
-   * @param {{W,H,margin,gap,texts:{lines:{x,y,w,h}[],penalty?:number}[]}} options
+   * @param {{W,H,margin,gap,faces?:{x,y,w,h}[][],texts:{lines:{x,y,w,h}[],penalty?:number}[]}} options
+   *   faces = optional, per photo: face boxes as fractions of the photo's size
    *   texts = the text box shapes to choose from, each as the boxes of its lines;
    *   penalty makes a shape less attractive (e.g. lines too long to read easily)
    * @param {number} seed  different seeds give different arrangements
@@ -255,7 +269,8 @@
     const steps = 6000 + 250 * Math.min(n, 30);
     let best = null, bestState = null, bestCost = Infinity;
 
-    for (let run = 0; run < RESTARTS; run++) {
+    const faceCovered = () => !best || metrics(best.rects, pages[bestState.text]).faceCovered > 0;
+    for (let run = 0; run < RESTARTS || (run < MAX_RESTARTS && faceCovered()); run++) {
       let state = { text: Math.floor(rand() * pages.length), rowsFirst: run % 2 === 0, scale: [1, 1, 1, 1], blocks: [null, null, null, null] };
       const order = ratios.map((_, i) => i);
       for (let i = n - 1; i > 0; i--) {

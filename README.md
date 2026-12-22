@@ -10,13 +10,18 @@ Make a printable A4 page of your year: photos around the edge, your words in the
 - The text sits on a blurred white copy of itself, so it stays readable over photos.
 - **Print or save as PDF** gives one A4 page. In the print dialog, use paper size A4 and scale 100%.
 
+Faces are found with a small model that runs in the browser, so Auto layout can keep the text off them.
+
 Photos and text are saved in your browser only. Nothing is uploaded.
 
 ## Development
 
-Plain HTML, CSS and JavaScript with no build step. Open `index.html`, or serve the folder.
+Plain HTML, CSS and JavaScript with no build step. Serve the folder, for example with
+`python -m http.server`. (Opening `index.html` directly works too, but without face detection.)
 
 - `layout.js`: the auto layout algorithm (pure geometry, explained at the top of the file)
+- `faces.js`: face detection, using [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
+  and [ONNX Runtime Web](https://onnxruntime.ai) 1.31.1 from `vendor/` (both MIT licensed)
 - `app.js`: everything else
 - `node --test`: layout tests
 
