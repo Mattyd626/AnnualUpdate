@@ -135,7 +135,7 @@ input[type=text], select, textarea {
   font-weight: 400; font-size: 15px;
   background: #fff; border: 1px solid #8a9b93; border-radius: 4px;
 }
-textarea { resize: vertical; }
+textarea { resize: vertical; height: 65vh; min-height: 200px; }
 #pages { list-style: none; margin: 10px 0; padding: 0; max-height: 220px; overflow-y: auto; }
 #pages li { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--line); }
 #pages .name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
@@ -170,6 +170,7 @@ button.primary:hover:not(:disabled) { background: var(--mat-dark); }
   body { height: auto; display: block; }
   #desk { height: 62dvh; position: sticky; top: 0; z-index: 1; }
   #splitter { display: none; }
+  textarea { height: 35vh; }
 }
 
 /* ---------- print: only the sheet, at true size (@page is set in app.js) ---------- */
