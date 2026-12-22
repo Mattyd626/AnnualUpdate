@@ -72,3 +72,14 @@ test('text stays off faces even when it has to cover photos', () => {
     }
   }
 });
+test('photos with more faces are larger', () => {
+  const face = { x: 0.4, y: 0.4, w: 0.05, h: 0.08 };
+  const crowd = Array(8).fill(face);
+  const faces = [crowd, [], [], crowd, [], [], [], []];
+  const ratios = Array(8).fill(1.33);
+  for (const seed of [1, 2, 3]) {
+    const areas = autoLayout(ratios, { ...page(portrait, 100, 100), faces }, seed).rects.map(r => r.w * r.h);
+    const mean = pick => { const a = areas.filter((_, i) => pick === (faces[i].length > 0)); return a.reduce((x, y) => x + y) / a.length; };
+    assert.ok(mean(true) > 1.3 * mean(false), `${mean(true)} against ${mean(false)}`);
+  }
+});

@@ -11,7 +11,8 @@
  *    suits many photos with little text, where a frame would leave a hole.
  *
  * cost() weighs text over photos (above all over faces), balance about the page
- * centre, unused space, bare page edges, and uneven photo sizes. The caller can offer several
+ * centre, unused space, bare page edges, and photo sizes that do not match their
+ * importance (photos with more faces should be larger). The caller can offer several
  * shapes for the text box; the search picks one along with the arrangement.
  */
 (function (root) {
@@ -214,6 +215,9 @@
 
   /* ---------- scoring ---------- */
 
+  // How much of the page a photo deserves: more faces need more room to be seen.
+  const importance = faces => Math.min(3.5, Math.sqrt(1 + (faces ? faces.length : 0)));
+
   const intersection = (a, b) =>
     Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
     Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
@@ -236,7 +240,7 @@
     const m = (page.margin || 0) + 0.5;
     const edges = [[], [], [], []];
     let faceCovered = 0;
-    let area = 0, mx = 0, my = 0, covered = 0, worst = 0, logs = 0, logs2 = 0;
+    let area = 0, mx = 0, my = 0, covered = 0, worst = 0, logs = 0, logs2 = 0, least = Infinity;
     rects.forEach((r, i) => {
       const a = r.w * r.h;
       if (r.y < m) edges[TOP].push([r.x, r.x + r.w]);
@@ -258,9 +262,10 @@
       }
       covered += hit;
       worst = Math.max(worst, hit / a);
-      const lg = Math.log(a);
+      const lg = Math.log(a / (page.weights ? page.weights[i] : 1));
       logs += lg;
       logs2 += lg * lg;
+      least = Math.min(least, lg);
     });
     const n = rects.length;
     return {
@@ -271,7 +276,9 @@
       worstCovered: worst,
       offX: Math.abs(mx / area / W - 0.5),
       offY: Math.abs(my / area / H - 0.5),
-      fill: (area - covered) / Math.max(W * H - textArea, W * H * 0.2),
+      // Photo behind the text still makes the visible part larger, so it half counts.
+      fill: (area - covered / 2) / Math.max(W * H - textArea, W * H * 0.2),
+      runt: Math.max(0, logs / n - least - 0.5), // how far the smallest falls short of its share
       unevenness: Math.max(0, logs2 / n - (logs / n) ** 2),
     };
   }
@@ -300,10 +307,11 @@
     return (made.clash > 0.5 ? 1000 + 100 * made.clash / (page.W * page.H) : 0) +
       (m.faceCovered > 0 ? 0.5 + 6 * m.faceCovered : 0) +
       // A sliver under the text is fine; a photo mostly hidden is not.
-      1.2 * m.photoCovered + 8 * m.worstCovered ** 2 +
+      0.6 * m.photoCovered + 5 * m.worstCovered ** 2 +
       10 * (m.offX + m.offY) +
-      2.5 * (1 - m.fill) +
+      5 * (1 - m.fill) +
       3 * m.bareEdge +
+      4 * m.runt ** 2 +
       1.2 * m.unevenness + (page.penalty || 0);
   }
 
@@ -379,8 +387,10 @@
     const n = ratios.length;
     if (!n) return { rects: [], text: 0 };
     const p = TEXT_PADDING;
+    const weights = ratios.map((_, i) => importance(options.faces && options.faces[i]));
     const pages = options.texts.map(({ lines, penalty }) => Object.assign({}, options, {
       penalty,
+      weights,
       lines: lines.map(l => ({ x: l.x - p, y: l.y - p, w: l.w + 2 * p, h: l.h + 2 * p })),
     }));
     const score = (state, made) => cost(made, pages[state.text]);
@@ -400,7 +410,8 @@
       const favoured = options.H >= options.W ? [LEFT, RIGHT, LEFT, RIGHT, TOP, BOTTOM] : [TOP, BOTTOM, LEFT, RIGHT];
       order.forEach((i, at) => sides[favoured[at % favoured.length]].push(i));
       const size = Math.sqrt(options.W * options.H * 0.4 / n);
-      return { text: anyText(), columnsFirst: run % 3 < 2 === options.H >= options.W, sides, size: ratios.map(() => size) };
+      const average = weights.reduce((sum, v) => sum + v, 0) / n;
+      return { text: anyText(), columnsFirst: run % 3 < 2 === options.H >= options.W, sides, size: weights.map(v => size * Math.sqrt(v / average)) };
     }, mutateFrame, composeFrame, MAX_RESTARTS);
 
     const blocks = search(run => {
