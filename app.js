@@ -2,14 +2,11 @@
 
 const $ = id => document.getElementById(id);
 const MAX_PIXELS = 2600; // long edge; more than 300dpi at any size the page allows in practice
-const now = new Date();
 
 const DEFAULTS = {
-  // In the first half of a year you are most likely writing about the last one.
-  heading: String(now.getFullYear() - (now.getMonth() < 6 ? 1 : 0)),
   body: '',
   font: 'Playfair Display', align: 'center', color: '#1b1b1b',
-  headingSize: 64, bodySize: 13, textWidth: 52,
+  bodySize: 14, textWidth: 52, autoWidth: true,
   glowSize: 1.6, glowBlur: 1.2,
   orientation: 'portrait', margin: 8, gap: 3,
   auto: true, seed: 1,
@@ -18,7 +15,7 @@ const DEFAULTS = {
 let settings = { ...DEFAULTS };
 let photos = [];        // {id, url, ratio, x, y, w} in mm; array order is stacking order
 let selectedId = null;
-const history = [];     // earlier `photos` arrays, for Undo
+const history = [];     // earlier {photos, textWidth}, for Undo
 
 const pageSize = () => settings.orientation === 'portrait' ? { W: 210, H: 297 } : { W: 297, H: 210 };
 const mmPerPixel = () => pageSize().W / $('sheet').getBoundingClientRect().width;
@@ -56,7 +53,10 @@ function save() {
 async function load() {
   const doc = await store(kv => kv.get('doc'), 'readonly');
   if (!doc) return;
-  settings = { ...DEFAULTS, ...doc.settings };
+  const { heading, headingSize, ...saved } = doc.settings;
+  settings = { ...DEFAULTS, ...saved };
+  // Pages saved when there was a separate heading: keep it if it was customised.
+  if (heading && !/^\d{4}$/.test(heading)) settings.body = `${heading}\n\n${settings.body}`.trim();
   for (const p of doc.photos) {
     const saved = await store(kv => kv.get(p.id), 'readonly');
     if (saved) photos.push({ ...p, url: URL.createObjectURL(new Blob([saved.data], { type: saved.type })) });
@@ -76,14 +76,13 @@ function renderSettings() {
   const vars = {
     '--w': W + 'mm', '--h': H + 'mm',
     '--font': `"${s.font}"`, '--align': s.align, '--text-color': s.color,
-    '--heading-size': s.headingSize + 'pt', '--body-size': s.bodySize + 'pt',
+    '--body-size': s.bodySize + 'pt',
     '--text-width': s.textWidth + '%',
     '--glow-size': s.glowSize + 'mm', '--glow-blur': s.glowBlur + 'mm',
   };
   for (const [name, value] of Object.entries(vars)) document.documentElement.style.setProperty(name, value);
   pageRule.textContent = `@page { size: A4 ${s.orientation}; margin: 0; }`;
-  document.querySelectorAll('#text .heading').forEach(el => { el.textContent = s.heading; });
-  document.querySelectorAll('#text .body').forEach(el => { el.textContent = s.body; });
+  document.querySelectorAll('#text .copy').forEach(el => { el.textContent = s.body; });
 
   for (const input of document.querySelectorAll('[data-set]')) {
     const value = s[input.dataset.set];
@@ -147,28 +146,55 @@ function renderPhotos() {
 function textLines() {
   const sheet = $('sheet').getBoundingClientRect(), mm = mmPerPixel();
   const range = document.createRange();
-  return [...document.querySelectorAll('.ink > div')].flatMap(el => {
-    range.selectNodeContents(el);
-    return [...range.getClientRects()].filter(r => r.width > 1).map(r => ({
-      x: (r.left - sheet.left) * mm, y: (r.top - sheet.top) * mm, w: r.width * mm, h: r.height * mm,
-    }));
-  });
+  range.selectNodeContents(document.querySelector('.ink'));
+  return [...range.getClientRects()].filter(r => r.width > 1).map(r => ({
+    x: (r.left - sheet.left) * mm, y: (r.top - sheet.top) * mm, w: r.width * mm, h: r.height * mm,
+  }));
+}
+
+const offPage = lines => {
+  const { W, H } = pageSize();
+  return lines.some(l => l.y < 0 || l.y + l.h > H || l.x < 0 || l.x + l.w > W);
+};
+
+// Wraps the text at a range of widths and measures each result. The height
+// follows from the width, because the text size is the user's choice.
+function textShapes() {
+  if (!settings.autoWidth || !settings.body.trim()) return [{ width: settings.textWidth, lines: textLines() }];
+  const root = document.documentElement.style;
+  const letter = settings.bodySize * 0.353 * 0.47; // rough average letter width, mm
+  const shapes = [], seen = new Set();
+  for (let width = 28; width <= 88; width += 3) {
+    root.setProperty('--text-width', width + '%');
+    const lines = textLines();
+    const longest = Math.max(...lines.map(l => l.w));
+    const key = lines.length + ':' + longest.toFixed(1);
+    if (seen.has(key) || offPage(lines)) continue;
+    seen.add(key);
+    // Very short or very long lines are tiring to read.
+    const letters = longest / letter;
+    const penalty = lines.length < 2 ? 0 : 0.03 * Math.max(0, 28 - letters) + 0.01 * Math.max(0, letters - 80);
+    shapes.push({ width, lines, penalty });
+  }
+  root.setProperty('--text-width', settings.textWidth + '%');
+  return shapes.length ? shapes : [{ width: settings.textWidth, lines: textLines() }];
 }
 
 function arrange() {
   const { margin, gap, seed } = settings;
-  const rects = AutoLayout.autoLayout(photos.map(p => p.ratio), { ...pageSize(), margin, gap, lines: textLines() }, seed);
+  const texts = textShapes();
+  const { rects, text } = AutoLayout.autoLayout(photos.map(p => p.ratio), { ...pageSize(), margin, gap, texts }, seed);
+  settings.textWidth = texts[text].width;
+  renderSettings();
   photos = photos.map((p, i) => ({ ...p, x: rects[i].x, y: rects[i].y, w: rects[i].w }));
 }
 
 function checkText() {
-  const { W, H } = pageSize();
-  const over = textLines().some(l => l.y < 0 || l.y + l.h > H || l.x < 0 || l.x + l.w > W);
-  say(over ? 'The text runs off the page. Make it smaller or wider.' : '');
+  say(offPage(textLines()) ? 'The text runs off the page. Make it smaller or wider.' : '');
 }
 
 const remember = () => {
-  history.push(photos.map(p => ({ ...p })));
+  history.push({ photos: photos.map(p => ({ ...p })), textWidth: settings.textWidth });
   if (history.length > 50) history.shift();
 };
 
@@ -179,7 +205,7 @@ function changed({ relayout = false } = {}) {
   save();
   clearTimeout(arrangeTimer);
   if (relayout && settings.auto && photos.length) {
-    arrangeTimer = setTimeout(() => { arrange(); renderPhotos(); save(); }, 150);
+    arrangeTimer = setTimeout(() => { arrange(); renderPhotos(); checkText(); save(); }, 150);
   }
 }
 
@@ -366,6 +392,7 @@ $('panel').addEventListener('input', async event => {
   if (!key) return;
   const { type, value, checked } = event.target;
   settings[key] = type === 'checkbox' ? checked : type === 'range' ? Number(value) : value;
+  if (key === 'textWidth') settings.autoWidth = false; // the user has picked a width
   renderSettings();
   if (key === 'font') await loadFont();
   changed({ relayout: !['color', 'glowSize', 'glowBlur'].includes(key) });
@@ -380,7 +407,10 @@ $('arrange').onclick = () => {
 
 function undo() {
   if (!history.length) return;
-  photos = history.pop();
+  const before = history.pop();
+  photos = before.photos;
+  settings.textWidth = before.textWidth;
+  renderSettings();
   manual();
   changed();
 }
@@ -405,8 +435,7 @@ $('print').onclick = () => print();
 /* ---------- start ---------- */
 
 // Measuring text before its font arrives would give the wrong line boxes.
-const loadFont = () => Promise.all([500, 700].map(weight =>
-  document.fonts.load(`${weight} 20px "${settings.font}"`))).catch(() => {});
+const loadFont = () => document.fonts.load(`500 20px "${settings.font}"`).catch(() => {});
 
 (async () => {
   try { await load(); } catch { saveFailed(); }

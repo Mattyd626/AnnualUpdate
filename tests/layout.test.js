@@ -11,7 +11,7 @@ function page(size, textW, textH) {
   for (let y = 0; y < textH; y += 8) {
     lines.push({ x: (size.W - textW) / 2, y: (size.H - textH) / 2 + y, w: textW, h: 8 });
   }
-  return { ...size, margin: 8, gap: 3, lines };
+  return { ...size, margin: 8, gap: 3, lines, texts: [{ lines }] };
 }
 
 for (const [name, size] of Object.entries({ portrait, landscape })) {
@@ -20,7 +20,7 @@ for (const [name, size] of Object.entries({ portrait, landscape })) {
       const ratios = Array.from({ length: n }, (_, i) => SHAPES[(i * 5 + n) % SHAPES.length]);
       const p = page(size, 100, 64);
       const start = performance.now();
-      const rects = autoLayout(ratios, p, 3);
+      const { rects } = autoLayout(ratios, p, 3);
       const ms = performance.now() - start;
       const m = metrics(rects, p);
       t.diagnostic(`${ms.toFixed(0)}ms ` + Object.entries(m).map(([k, v]) => `${k}=${v.toFixed(3)}`).join(' '));
@@ -42,9 +42,21 @@ for (const [name, size] of Object.entries({ portrait, landscape })) {
   }
 }
 
-test('no photos', () => assert.deepEqual(autoLayout([], page(portrait, 100, 50)), []));
-test('no text', () => assert.equal(autoLayout(SHAPES, { ...page(portrait, 0, 0), lines: [] }).length, 8));
+test('no photos', () => assert.deepEqual(autoLayout([], page(portrait, 100, 50)).rects, []));
+test('no text', () => assert.equal(autoLayout(SHAPES, { ...page(portrait, 0, 0), texts: [{ lines: [] }] }).rects.length, 8));
 test('same seed gives the same layout', () => {
   const p = page(portrait, 100, 50);
   assert.deepEqual(autoLayout(SHAPES, p, 7), autoLayout(SHAPES, p, 7));
+});
+test('picks the text shape that suits the photos', () => {
+  // Same area of text: a tall column leaves room beside it, a wide block above and below.
+  const tall = page(portrait, 60, 160).lines, wide = page(portrait, 170, 56).lines;
+  const options = { ...page(portrait, 0, 0), texts: [{ lines: tall }, { lines: wide }] };
+  assert.equal(autoLayout([1.8, 1.8], options, 1).text, 1, 'two wide photos: above and below');
+  assert.equal(autoLayout([0.4, 0.4], options, 1).text, 0, 'two tall photos: either side');
+});
+test('penalty discourages a shape', () => {
+  const { lines } = page(portrait, 100, 48);
+  const options = { ...page(portrait, 0, 0), texts: [{ lines, penalty: 3 }, { lines }] };
+  assert.equal(autoLayout(SHAPES, options, 1).text, 1);
 });

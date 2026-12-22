@@ -81,10 +81,11 @@ body {
   text-align: var(--align);
   color: var(--text-color);
 }
-.copy { grid-area: 1 / 1; min-width: 0; white-space: pre-wrap; overflow-wrap: break-word; }
-.heading { font-size: var(--heading-size); font-weight: 700; line-height: 1.1; }
-.body { font-size: var(--body-size); font-weight: 500; line-height: 1.4; }
-.heading:not(:empty) + .body:not(:empty) { margin-top: 3mm; }
+.copy {
+  grid-area: 1 / 1; min-width: 0;
+  font-size: var(--body-size); font-weight: 500; line-height: 1.4;
+  white-space: pre-wrap; overflow-wrap: break-word;
+}
 .glow {
   color: #fff;
   -webkit-text-stroke: calc(2 * var(--glow-size)) #fff;
@@ -107,7 +108,7 @@ label:last-child { margin-bottom: 0; }
 .check { font-weight: 400; margin: 10px 0; }
 .pair { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; }
 input, select, textarea, button { font: inherit; color: inherit; accent-color: var(--mat); }
-input[type=text], select, textarea {
+select, textarea {
   display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
   font-weight: 400; font-size: 15px;
   background: #fff; border: 1px solid #8a9b93; border-radius: 4px;

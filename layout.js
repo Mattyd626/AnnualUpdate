@@ -6,7 +6,8 @@
  * of photos/groups placed side by side or stacked, sized so their edges line up
  * exactly. Simulated annealing then shuffles photos between blocks and reshapes
  * the trees to minimise cost(), which weighs text overlap, balance about the
- * page centre, unused space, and uneven photo sizes.
+ * page centre, unused space, and uneven photo sizes. The caller can offer several
+ * shapes for the text box; the search picks one along with the arrangement.
  */
 (function (root) {
   'use strict';
@@ -171,7 +172,7 @@
       4 * m.textOverlap + 1.5 * m.worstCovered +
       10 * (m.offX + m.offY) +
       2 * (1 - m.fill) +
-      0.7 * m.unevenness;
+      0.7 * m.unevenness + (page.penalty || 0);
   }
 
   /* ---------- search ---------- */
@@ -198,8 +199,12 @@
     state.blocks = state.blocks.map(strip);
   }
 
-  function mutate(old, n, rand) {
-    const state = { rowsFirst: old.rowsFirst, scale: old.scale.slice(), blocks: old.blocks.map(clone) };
+  function mutate(old, n, shapes, rand) {
+    const state = { text: old.text, rowsFirst: old.rowsFirst, scale: old.scale.slice(), blocks: old.blocks.map(clone) };
+    if (shapes > 1 && rand() < 0.12) {
+      state.text = Math.floor(rand() * shapes);
+      if (rand() < 0.5) return state; // otherwise reshape the photos to match
+    }
     const pick = rand();
     const all = [];
     for (const t of state.blocks) collect(t, all);
@@ -230,36 +235,41 @@
 
   /**
    * @param {number[]} ratios  width / height of each photo
-   * @param {{W,H,margin,gap,lines:{x,y,w,h}[]}} options  lines = boxes of each text line
+   * @param {{W,H,margin,gap,texts:{lines:{x,y,w,h}[],penalty?:number}[]}} options
+   *   texts = the text box shapes to choose from, each as the boxes of its lines;
+   *   penalty makes a shape less attractive (e.g. lines too long to read easily)
    * @param {number} seed  different seeds give different arrangements
-   * @returns {{x,y,w,h}[]} one rectangle per photo, same order as ratios
+   * @returns {{rects:{x,y,w,h}[], text:number}} one rectangle per photo, in the
+   *   same order as ratios, and the index of the chosen text shape
    */
   function autoLayout(ratios, options, seed = 1) {
     const n = ratios.length;
-    if (!n) return [];
+    if (!n) return { rects: [], text: 0 };
     const p = TEXT_PADDING;
-    const page = Object.assign({}, options, {
-      lines: options.lines.map(l => ({ x: l.x - p, y: l.y - p, w: l.w + 2 * p, h: l.h + 2 * p })),
-    });
+    const pages = options.texts.map(({ lines, penalty }) => Object.assign({}, options, {
+      penalty,
+      lines: lines.map(l => ({ x: l.x - p, y: l.y - p, w: l.w + 2 * p, h: l.h + 2 * p })),
+    }));
+    const score = (state, made) => cost(made, pages[state.text]);
     const rand = rng(seed);
     const steps = 6000 + 250 * Math.min(n, 30);
     let best = null, bestState = null, bestCost = Infinity;
 
     for (let run = 0; run < RESTARTS; run++) {
-      let state = { rowsFirst: run % 2 === 0, scale: [1, 1, 1, 1], blocks: [null, null, null, null] };
+      let state = { text: Math.floor(rand() * pages.length), rowsFirst: run % 2 === 0, scale: [1, 1, 1, 1], blocks: [null, null, null, null] };
       const order = ratios.map((_, i) => i);
       for (let i = n - 1; i > 0; i--) {
         const j = Math.floor(rand() * (i + 1));
         [order[i], order[j]] = [order[j], order[i]];
       }
       order.forEach((i, at) => insertLeaf(state, at % 4, { i }, rand));
-      let current = cost(compose(state, ratios, page), page);
+      let current = score(state, compose(state, ratios, options));
 
       for (let step = 0; step < steps; step++) {
         const heat = 0.6 * Math.pow(0.004, step / steps);
-        const next = mutate(state, n, rand);
-        const made = compose(next, ratios, page);
-        const c = cost(made, page);
+        const next = mutate(state, n, pages.length, rand);
+        const made = compose(next, ratios, options);
+        const c = score(next, made);
         if (c <= current || rand() < Math.exp((current - c) / heat)) {
           state = next;
           current = c;
@@ -271,12 +281,12 @@
     for (let b = 0; best && b < 4; b++) {
       if (!bestState.blocks[b] || bestState.scale[b] === 1) continue;
       const next = Object.assign({}, bestState, { scale: bestState.scale.map((v, i) => i === b ? 1 : v) });
-      const made = compose(next, ratios, page), c = cost(made, page);
+      const made = compose(next, ratios, options), c = score(next, made);
       if (c < bestCost + 0.08) { best = made; bestState = next; bestCost = c; }
     }
     // Only reachable if nothing fits at all (absurd margins): use a plain grid.
-    if (!best) return grid(ratios, options);
-    return Array.from(best.rects, r => ({ x: r.x, y: r.y, w: r.w, h: r.h }));
+    if (!best) return { rects: grid(ratios, options), text: 0 };
+    return { rects: Array.from(best.rects, r => ({ x: r.x, y: r.y, w: r.w, h: r.h })), text: bestState.text };
   }
 
   function grid(ratios, { W, H }) {
