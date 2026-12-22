@@ -25,6 +25,7 @@ Plain HTML, CSS and JavaScript with no build step. Serve the folder, for example
 - `faces.js`: face detection, using [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
   and [ONNX Runtime Web](https://onnxruntime.ai) 1.31.1 from `vendor/` (both MIT licensed)
 - `app.js`: everything else
-- `node --test`: layout tests
+- `node --test`: layout tests, and a check that the `?v=` versions in `index.html` are current
+  (after editing a script or stylesheet, it tells you the new value to use)
 
 GitHub Pages serves the root of the `main` branch.
