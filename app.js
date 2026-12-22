@@ -94,10 +94,35 @@ function renderSettings() {
   fit();
 }
 
+// zoom 1 = the whole sheet fits; x and y move it from the centre, in screen pixels.
+const view = { zoom: 1, x: 0, y: 0 };
+
 function fit() {
   const desk = $('desk'), { W, H } = pageSize(), mm = 96 / 25.4;
-  const scale = Math.min((desk.clientWidth - 48) / (W * mm), (desk.clientHeight - 48) / (H * mm));
-  document.documentElement.style.setProperty('--scale', Math.max(0.1, scale));
+  const fitted = Math.min((desk.clientWidth - 48) / (W * mm), (desk.clientHeight - 48) / (H * mm));
+  const scale = Math.max(0.1, fitted) * view.zoom;
+  // Always leave some of the sheet in view.
+  const limit = (sheet, room) => Math.max(0, (sheet * mm * scale + room) / 2 - 80);
+  const clamp = (v, most) => Math.min(most, Math.max(-most, v));
+  view.x = clamp(view.x, limit(W, desk.clientWidth));
+  view.y = clamp(view.y, limit(H, desk.clientHeight));
+  const root = document.documentElement.style;
+  root.setProperty('--scale', scale);
+  root.setProperty('--pan-x', view.x + 'px');
+  root.setProperty('--pan-y', view.y + 'px');
+  $('zoom-level').textContent = Math.round(view.zoom * 100) + '%';
+}
+
+// Zooms while keeping the point under (clientX, clientY) still.
+function zoomBy(factor, clientX, clientY) {
+  const box = $('desk').getBoundingClientRect();
+  const px = clientX === undefined ? 0 : clientX - box.left - box.width / 2;
+  const py = clientY === undefined ? 0 : clientY - box.top - box.height / 2;
+  const zoom = Math.min(8, Math.max(0.3, view.zoom * factor)), ratio = zoom / view.zoom;
+  view.x = px - (px - view.x) * ratio;
+  view.y = py - (py - view.y) * ratio;
+  view.zoom = zoom;
+  fit();
 }
 
 const elements = new Map(); // photo id -> element, reused so images are not decoded again
@@ -318,6 +343,114 @@ addEventListener('drop', event => {
 });
 addEventListener('paste', event => { if (event.clipboardData.files.length) addFiles(event.clipboardData.files); });
 
+/* ---------- moving around the desk ---------- */
+
+let spaceHeld = false;
+const touches = new Map(); // pointer id -> last position, for pinching
+const pinching = () => touches.size > 1;
+
+function pan(event) {
+  event.preventDefault();
+  if (document.activeElement) document.activeElement.blur(); // preventDefault stops this happening by itself
+  const desk = $('desk');
+  let { clientX, clientY } = event;
+  desk.setPointerCapture(event.pointerId);
+  desk.classList.add('panning');
+  const move = e => {
+    if (e.pointerId !== event.pointerId) return;
+    if (!pinching()) {
+      view.x += e.clientX - clientX;
+      view.y += e.clientY - clientY;
+      fit();
+    }
+    ({ clientX, clientY } = e);
+  };
+  const end = e => {
+    if (e.pointerId !== event.pointerId) return;
+    desk.classList.remove('panning');
+    desk.removeEventListener('pointermove', move);
+    desk.removeEventListener('pointerup', end);
+    desk.removeEventListener('pointercancel', end);
+  };
+  desk.addEventListener('pointermove', move);
+  desk.addEventListener('pointerup', end);
+  desk.addEventListener('pointercancel', end);
+}
+
+// Capture phase, so these run before the handlers for panning and photos.
+$('desk').addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch') touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+}, true);
+$('desk').addEventListener('pointermove', e => {
+  if (!touches.has(e.pointerId)) return;
+  const middle = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, spread: Math.hypot(a.x - b.x, a.y - b.y) });
+  const before = pinching() && middle([...touches.values()]);
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!before) return;
+  const after = middle([...touches.values()]);
+  view.x += after.x - before.x;
+  view.y += after.y - before.y;
+  zoomBy(after.spread / Math.max(1, before.spread), after.x, after.y);
+}, true);
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => touches.delete(e.pointerId), true);
+
+$('desk').addEventListener('wheel', event => {
+  event.preventDefault();
+  const pixels = event.deltaY * (event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 400 : 1);
+  // Trackpad pinches arrive as ctrl+wheel with much smaller steps.
+  const speed = event.ctrlKey && Math.abs(pixels) < 50 ? 0.01 : 0.0015;
+  zoomBy(Math.exp(-Math.max(-200, Math.min(200, pixels)) * speed), event.clientX, event.clientY);
+}, { passive: false });
+
+addEventListener('keydown', event => {
+  if (event.key !== ' ' || event.target.closest('input, textarea, select, button')) return;
+  event.preventDefault();
+  spaceHeld = true;
+});
+addEventListener('keyup', event => { if (event.key === ' ') spaceHeld = false; });
+addEventListener('blur', () => { spaceHeld = false; });
+
+$('zoom-in').onclick = () => zoomBy(1.25);
+$('zoom-out').onclick = () => zoomBy(0.8);
+$('zoom-fit').onclick = () => { Object.assign(view, { zoom: 1, x: 0, y: 0 }); fit(); };
+
+/* ---------- sidebar width ---------- */
+
+const PANEL_WIDTH = 380;
+
+function setPanelWidth(width) {
+  width = Math.round(Math.max(280, Math.min(innerWidth * 0.7, width)));
+  document.documentElement.style.setProperty('--panel-width', width + 'px');
+}
+
+function rememberPanelWidth() {
+  try { localStorage.setItem('annual-update-panel', $('panel').offsetWidth); } catch { /* not remembered */ }
+}
+try { setPanelWidth(Number(localStorage.getItem('annual-update-panel')) || PANEL_WIDTH); } catch { /* default */ }
+
+$('splitter').addEventListener('pointerdown', event => {
+  if (event.button) return;
+  event.preventDefault();
+  const bar = event.currentTarget, start = $('panel').offsetWidth;
+  bar.setPointerCapture(event.pointerId);
+  bar.classList.add('dragging');
+  bar.onpointermove = e => setPanelWidth(start + event.clientX - e.clientX);
+  bar.onpointerup = bar.onpointercancel = () => {
+    bar.classList.remove('dragging');
+    bar.onpointermove = bar.onpointerup = bar.onpointercancel = null;
+    rememberPanelWidth();
+  };
+});
+$('splitter').ondblclick = () => { setPanelWidth(PANEL_WIDTH); rememberPanelWidth(); };
+$('splitter').onkeydown = event => {
+  const step = { ArrowLeft: 20, ArrowRight: -20 }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  event.stopPropagation(); // arrow keys also move the selected photo
+  setPanelWidth($('panel').offsetWidth + step);
+  rememberPanelWidth();
+};
+
 /* ---------- moving and resizing by hand ---------- */
 
 const find = id => photos.find(p => p.id === id);
@@ -332,16 +465,19 @@ function resize(p, w) {
 }
 
 $('desk').addEventListener('pointerdown', event => {
+  if (event.target.closest('#zoom') || pinching()) return;
+  if (event.button === 1 || spaceHeld) { pan(event); return; }
   const resizing = event.target === $('grip');
   const el = resizing ? event.target : event.target.closest('.photo');
-  if (!el) { select(null); return; }
   if (event.button) return;
+  if (!el) { select(null); pan(event); return; }
   const p = find(resizing ? selectedId : el.dataset.id), start = { ...p }, mm = mmPerPixel();
   let moved = false;
   select(p.id);
   el.setPointerCapture(event.pointerId);
 
   const move = e => {
+    if (pinching()) return;
     const dx = (e.clientX - event.clientX) * mm, dy = (e.clientY - event.clientY) * mm;
     if (!moved) {
       if (Math.hypot(dx, dy) < 1) return;
