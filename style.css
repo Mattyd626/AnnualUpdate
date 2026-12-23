@@ -111,6 +111,7 @@ body {
   font-size: var(--body-size); font-weight: 500; line-height: 1.4;
   white-space: pre-wrap; overflow-wrap: break-word;
 }
+.ink:focus-visible { outline: calc(2px / var(--scale)) dashed var(--yellow); outline-offset: 2mm; }
 .ink:empty::before { content: "Click to write about your year"; color: var(--muted); }
 /* Sits exactly over the ink while editing on the page. Its own letters are invisible. */
 #page-edit {
@@ -158,12 +159,11 @@ label:last-child { margin-bottom: 0; }
 .check { font-weight: 400; margin: 10px 0; }
 .pair { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; }
 input, select, textarea, button { font: inherit; color: inherit; accent-color: var(--mat); }
-input[type=text], select, textarea {
+input[type=text], select {
   display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
   font-weight: 400; font-size: 15px;
   background: #fff; border: 1px solid #8a9b93; border-radius: 4px;
 }
-textarea { resize: vertical; height: 65vh; min-height: 200px; }
 #pages { list-style: none; margin: 10px 0; padding: 0; max-height: 220px; overflow-y: auto; }
 #pages li { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--line); }
 #pages .name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
@@ -200,7 +200,6 @@ button.primary:hover:not(:disabled) { background: var(--mat-dark); }
   body { height: auto; display: block; }
   #desk { height: 62dvh; position: sticky; top: 0; z-index: 1; }
   #splitter { display: none; }
-  textarea { height: 35vh; }
 }
 
 /* ---------- print: only the sheet, at true size (@page is set in app.js) ---------- */
@@ -212,4 +211,5 @@ button.primary:hover:not(:disabled) { background: var(--mat-dark); }
   #sheet { transform: none; box-shadow: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .photo { outline: none !important; }
   .ink:empty::before { content: none; }
+  .ink { outline: none !important; }
 }

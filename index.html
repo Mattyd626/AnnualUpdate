@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Cormorant+Garamond:wght@500;700&family=Fredoka:wght@400;600&family=Karla:wght@400;600;700&family=Playfair+Display:wght@400;700&display=swap">
-<link rel="stylesheet" href="style.css?v=bc79d2f0">
+<link rel="stylesheet" href="style.css?v=1a93e5f5">
 </head>
 <body>
 <main id="desk">
@@ -19,7 +19,7 @@
       <div id="empty" class="screen-only">Drop photos anywhere on this page</div>
       <div id="text">
         <div class="copy glow" aria-hidden="true"></div>
-        <div class="copy ink"></div>
+        <div class="copy ink" tabindex="0" role="button" aria-label="Edit the text"></div>
         <textarea id="page-edit" class="screen-only" aria-label="Text on the page" spellcheck="true" hidden></textarea>
       </div>
       <div id="heads" class="screen-only"></div>
@@ -62,8 +62,7 @@
 
   <section>
     <h2>Words</h2>
-    <p class="hint" id="words-hint">Type here, or click the text on the page to edit it there.</p>
-    <label>About the year <textarea data-set="body" rows="26" placeholder="What happened this year?"></textarea></label>
+    <p class="hint" id="words-hint">Click the text on the page to edit it.</p>
     <div class="pair">
       <label>Font
         <select data-set="font">
@@ -131,6 +130,6 @@
 </aside>
 <script src="layout.js?v=b2e123c8"></script>
 <script src="faces.js?v=c946684b"></script>
-<script src="app.js?v=54050dbb"></script>
+<script src="app.js?v=4f853b47"></script>
 </body>
 </html>

@@ -20,6 +20,9 @@ const history = [];     // earlier {photos, textWidth}, for Undo
 const pageSize = () => settings.orientation === 'portrait' ? { W: 210, H: 297 } : { W: 297, H: 210 };
 const mmPerPixel = () => pageSize().W / $('sheet').getBoundingClientRect().width;
 const say = message => { $('status').textContent = message; };
+// Safari drops a click if the button's label is replaced during the press, even
+// with the same words, so leave unchanged labels alone.
+const setLabel = (button, text) => { if (button.textContent !== text) button.textContent = text; };
 
 /* ---------- saving (IndexedDB, this browser only) ---------- */
 
@@ -340,7 +343,7 @@ function arrangeInBackground() {
 }
 
 function showBusy() {
-  $('arrange').textContent = job ? 'Arranging…' : 'Auto layout';
+  setLabel($('arrange'), job ? 'Arranging…' : 'Auto layout');
   $('arrange').setAttribute('aria-busy', Boolean(job));
 }
 
@@ -641,8 +644,8 @@ function letterAt(x, y) {
   return at;
 }
 
-function startEditing(x, y) {
-  const at = letterAt(x, y), box = $('page-edit');
+function startEditing(at) {
+  const box = $('page-edit');
   select(null);
   textChanged = cancelArrange();
   editing = true;
@@ -666,6 +669,12 @@ $('page-edit').oninput = event => {
   changed({ relayout: true });
 };
 $('page-edit').onblur = stopEditing;
+// For keyboards: Tab to the text, then Enter.
+document.querySelector('.ink').onkeydown = event => {
+  if (event.key !== 'Enter' || marking) return;
+  event.preventDefault();
+  startEditing(settings.body.length);
+};
 $('page-edit').onscroll = event => { event.target.scrollTop = 0; };
 $('page-edit').onkeydown = event => { if (event.key === 'Escape') event.target.blur(); };
 
@@ -679,7 +688,7 @@ $('desk').addEventListener('click', event => {
   if (!pressedText || Math.hypot(event.clientX - pressedText.x, event.clientY - pressedText.y) > 4) return;
   const { x, y } = pressedText;
   pressedText = null;
-  startEditing(x, y);
+  startEditing(letterAt(x, y));
 });
 $('desk').addEventListener('pointermove', event => {
   if (event.pointerType !== 'touch' && !event.buttons) $('desk').classList.toggle('over-text', isOnText(event));
@@ -921,10 +930,14 @@ function hasUnsavedChanges() {
   return photos.length > 0 || settings.body.trim() !== '';
 }
 
+let pagesShown = '';
 function renderPages() {
   const unsaved = hasUnsavedChanges();
-  $('save').textContent = currentPage() && !unsaved ? 'Saved' : 'Save';
+  setLabel($('save'), currentPage() && !unsaved ? 'Saved' : 'Save');
   $('save-copy').hidden = !currentPage();
+  const showing = JSON.stringify([unsaved, current.id, savedPages.map(p => [p.id, p.name, p.time])]);
+  if (showing === pagesShown) return; // see setLabel
+  pagesShown = showing;
   $('pages').replaceChildren(...savedPages.map(page => {
     const item = document.createElement('li'), name = document.createElement('span'), when = document.createElement('small');
     const open = page.id === current.id;
@@ -1069,6 +1082,7 @@ function safeSettings(given) {
       result[key] = value;
     }
   }
+  if (given && typeof given.body === 'string') result.body = given.body;
   if (given && Number.isSafeInteger(given.seed)) result.seed = given.seed;
   return result;
 }
