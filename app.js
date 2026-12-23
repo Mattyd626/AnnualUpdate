@@ -190,7 +190,7 @@ function renderPhotos() {
   });
   renderHeads();
   $('empty').hidden = photos.length > 0;
-  $('arrange').disabled = !photos.length;
+  $('arrange').disabled = $('mark').disabled = !photos.length;
   const chosen = find(selectedId);
   $('selected').hidden = $('grip').hidden = !chosen;
   if (chosen) {
@@ -202,26 +202,42 @@ function renderPhotos() {
   $('undo').disabled = !history.length;
 }
 
-// Outlines the area kept clear around each face, for a moment after the slider moves.
+// Outlines the area kept clear around each face, for a moment after the slider
+// moves and all the time while heads are being marked.
 let headsTimer = 0;
+let marking = false;
 function showHeads() {
   clearTimeout(headsTimer);
   headsTimer = setTimeout(() => { headsTimer = 0; renderHeads(); }, 2500);
   renderHeads();
 }
 
+function outline(x0, y0, x1, y1, className = '') {
+  const box = document.createElement('div');
+  box.className = className;
+  Object.assign(box.style, { left: x0 + 'mm', top: y0 + 'mm', width: x1 - x0 + 'mm', height: y1 - y0 + 'mm' });
+  return box;
+}
+
 function renderHeads() {
-  const space = settings.headMargin;
-  $('heads').replaceChildren(...(headsTimer ? photos : []).flatMap(p => (p.faces || []).map(f => {
-    const h = p.w / p.ratio, box = document.createElement('div');
-    const x = Math.max(p.x, p.x + f.x * p.w - space), y = Math.max(p.y, p.y + f.y * h - space);
-    Object.assign(box.style, {
-      left: x + 'mm', top: y + 'mm',
-      width: Math.min(p.x + p.w, p.x + (f.x + f.w) * p.w + space) - x + 'mm',
-      height: Math.min(p.y + h, p.y + (f.y + f.h) * h + space) - y + 'mm',
-    });
-    return box;
-  })));
+  const space = settings.headMargin, boxes = [];
+  for (const p of marking || headsTimer ? photos : []) {
+    const h = p.w / p.ratio;
+    for (const f of p.faces || []) {
+      const x0 = p.x + f.x * p.w, y0 = p.y + f.y * h, x1 = x0 + f.w * p.w, y1 = y0 + f.h * h;
+      if (!marking) {
+        boxes.push(outline(Math.max(p.x, x0 - space), Math.max(p.y, y0 - space), Math.min(p.x + p.w, x1 + space), Math.min(p.y + h, y1 + space)));
+        continue;
+      }
+      const head = outline(x0, y0, x1, y1, 'head'), remove = document.createElement('button');
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove this head');
+      remove.onclick = () => setHeads(p.id, faces => faces.filter(o => o !== f));
+      head.append(remove);
+      boxes.push(head);
+    }
+  }
+  $('heads').replaceChildren(...boxes);
 }
 
 /* ---------- layout ---------- */
@@ -309,7 +325,7 @@ function changed({ relayout = false } = {}) {
   checkPage();
   save();
   clearTimeout(arrangeTimer);
-  if (relayout && settings.auto && photos.length) {
+  if (relayout && settings.auto && photos.length && !marking) {
     arrangeTimer = setTimeout(() => { arrange(); renderPhotos(); checkPage(); save(); }, 150);
   }
 }
@@ -352,7 +368,7 @@ async function findMissingFaces() {
     try {
       const faces = await findFaces(await (await fetch(url)).blob());
       const p = find(id);
-      if (p) p.faces = faces;
+      if (p) p.faces = [...faces, ...(p.faces || [])]; // keep any marked by hand meanwhile
     } catch { say(NO_FACES); return; }
   }
   checkPage();
@@ -517,6 +533,85 @@ $('splitter').onkeydown = event => {
   rememberPanelWidth();
 };
 
+/* ---------- marking heads by hand ---------- */
+
+let headsChanged = false;
+
+function setMarking(on) {
+  marking = on;
+  document.body.classList.toggle('marking', on);
+  $('mark').setAttribute('aria-pressed', on);
+  $('mark').textContent = on ? 'Done marking heads' : 'Mark heads by hand';
+  $('mark-hint').hidden = !on;
+  clearTimeout(headsTimer);
+  headsTimer = 0;
+  selectedId = null;
+  if (on) clearTimeout(arrangeTimer); // hold still while heads are being marked
+  renderPhotos();
+}
+
+$('mark').onclick = () => {
+  setMarking(!marking);
+  if (marking) { headsChanged = false; return; }
+  if (!headsChanged) return;
+  changed({ relayout: true });
+  if (!settings.auto) say('Press Auto layout to arrange the page around the heads you marked.');
+};
+
+function setHeads(id, change) {
+  const p = find(id);
+  remember();
+  p.faces = change(p.faces || []); // a new array, so Undo still has the old one
+  headsChanged = true;
+  changed();
+}
+
+// Drag to draw a box, or click for one of a typical size.
+function drawHead(event, el) {
+  event.preventDefault();
+  const p = find(el.dataset.id), mm = mmPerPixel(), h = p.w / p.ratio;
+  const sheet = $('sheet').getBoundingClientRect();
+  const at = e => ({
+    x: Math.min(p.x + p.w, Math.max(p.x, (e.clientX - sheet.left) * mm)),
+    y: Math.min(p.y + h, Math.max(p.y, (e.clientY - sheet.top) * mm)),
+  });
+  const start = at(event);
+  let to = start, preview = null;
+  el.setPointerCapture(event.pointerId);
+  const move = e => {
+    if (pinching()) return;
+    to = at(e);
+    if (preview) preview.remove();
+    preview = outline(Math.min(start.x, to.x), Math.min(start.y, to.y), Math.max(start.x, to.x), Math.max(start.y, to.y), 'head');
+    $('heads').append(preview);
+  };
+  const end = e => {
+    el.removeEventListener('pointermove', move);
+    el.removeEventListener('pointerup', end);
+    el.removeEventListener('pointercancel', end);
+    if (preview) preview.remove();
+    if (e.type === 'pointercancel' || pinching() || !find(p.id)) return;
+    let w = Math.abs(to.x - start.x), tall = Math.abs(to.y - start.y);
+    let x = Math.min(start.x, to.x), y = Math.min(start.y, to.y);
+    const dragged = Math.hypot(w, tall) / mm > 8;
+    if (!dragged) {
+      // The same size as the other heads in this photo, or a fair guess.
+      const sizes = (p.faces || []).map(f => f.h * h).sort((a, b) => a - b);
+      tall = sizes[sizes.length >> 1] || Math.min(p.w, h) * 0.25;
+      w = Math.min(p.w, tall * 0.8);
+      x = Math.min(p.x + p.w - w, Math.max(p.x, start.x - w / 2));
+      y = Math.min(p.y + h - tall, Math.max(p.y, start.y - tall / 2));
+    } else if (Math.min(w, tall) / mm < 4) {
+      return; // a stray line, not a box
+    }
+    const part = v => Math.min(1, Math.max(0, v));
+    setHeads(p.id, faces => [...faces, { x: part((x - p.x) / p.w), y: part((y - p.y) / h), w: part(w / p.w), h: part(tall / h) }]);
+  };
+  el.addEventListener('pointermove', move);
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+}
+
 /* ---------- moving and resizing by hand ---------- */
 
 const find = id => photos.find(p => p.id === id);
@@ -531,12 +626,13 @@ function resize(p, w) {
 }
 
 $('desk').addEventListener('pointerdown', event => {
-  if (event.target.closest('#zoom') || pinching()) return;
+  if (event.target.closest('#zoom, #heads button') || pinching()) return;
   if (event.button === 1 || spaceHeld) { pan(event); return; }
   const resizing = event.target === $('grip');
   const el = resizing ? event.target : event.target.closest('.photo');
   if (event.button) return;
   if (!el) { select(null); pan(event); return; }
+  if (marking) { drawHead(event, el); return; }
   const p = find(resizing ? selectedId : el.dataset.id), start = { ...p }, mm = mmPerPixel();
   let moved = false;
   select(p.id);
@@ -595,11 +691,12 @@ $('remove').onclick = removeSelected;
 
 $('photos').addEventListener('focusin', event => {
   const el = event.target.closest('.photo');
-  if (el && el.dataset.id !== selectedId) select(el.dataset.id);
+  if (el && !marking && el.dataset.id !== selectedId) select(el.dataset.id);
 });
 
 addEventListener('keydown', event => {
   if (event.target.closest('input, textarea, select')) return;
+  if (marking && event.key === 'Escape') { $('mark').click(); return; }
   if ((event.ctrlKey || event.metaKey) && event.key === 'z') { event.preventDefault(); undo(); return; }
   const p = find(selectedId);
   if (!p || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -638,6 +735,7 @@ $('panel').addEventListener('input', async event => {
 });
 
 $('arrange').onclick = () => {
+  if (marking) setMarking(false);
   remember();
   settings.seed++;
   arrange();
@@ -660,9 +758,10 @@ $('undo').onclick = undo;
 const currentPage = () => savedPages.find(p => p.id === current.id);
 
 function hasUnsavedChanges() {
-  // Faces are left out: they can be filled in later without the page changing.
-  const text = page => JSON.stringify([page.settings, page.photos.map(({ faces, ...p }) => p)]);
   const saved = currentPage();
+  // Faces missing from the saved page may be detected later; that is not a change.
+  const pending = new Set(saved ? saved.photos.filter(p => !p.faces).map(p => p.id) : []);
+  const text = page => JSON.stringify([page.settings, page.photos.map(({ faces, ...p }) => [p, pending.has(p.id) ? 0 : faces])]);
   if (saved) return saved.name !== current.name.trim() || text(saved) !== text(pageData());
   return photos.length > 0 || settings.body.trim() !== '';
 }
@@ -723,6 +822,7 @@ async function showPage(newSettings, newPhotos, newCurrent) {
   clearTimeout(arrangeTimer);
   photos.forEach(p => URL.revokeObjectURL(p.url));
   photos = [];
+  if (marking) setMarking(false);
   selectedId = null;
   renderPhotos(); // drops the old images before their ids can be reused
   photos = newPhotos;

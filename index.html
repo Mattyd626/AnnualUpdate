@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Cormorant+Garamond:wght@500;700&family=Fredoka:wght@400;600&family=Karla:wght@400;600;700&family=Playfair+Display:wght@400;700&display=swap">
-<link rel="stylesheet" href="style.css?v=802a9dbc">
+<link rel="stylesheet" href="style.css?v=8d3a8cd8">
 </head>
 <body>
 <main id="desk">
@@ -48,6 +48,8 @@
     <button id="arrange" class="wide primary">Auto layout</button>
     <label class="check"><input type="checkbox" data-set="auto"> Rearrange when I change something</label>
     <label class="slide">Space around heads <output></output><input type="range" data-set="headMargin" data-unit="mm" min="0" max="20" step="0.5"></label>
+    <button id="mark" class="wide" aria-pressed="false">Mark heads by hand</button>
+    <p class="hint" id="mark-hint" hidden>Click a head to add it, or drag a box around it. Press × to remove one. The page rearranges when you are done.</p>
     <div class="row" id="selected" hidden>
       <button id="front">Bring to front</button>
       <button id="back">Send to back</button>
@@ -127,6 +129,6 @@
 </aside>
 <script src="layout.js?v=6f1c53b7"></script>
 <script src="faces.js?v=c946684b"></script>
-<script src="app.js?v=a3ce1162"></script>
+<script src="app.js?v=473a118d"></script>
 </body>
 </html>
