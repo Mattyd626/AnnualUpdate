@@ -208,7 +208,7 @@ let headsTimer = 0;
 let marking = false;
 function showHeads() {
   clearTimeout(headsTimer);
-  headsTimer = setTimeout(() => { headsTimer = 0; renderHeads(); }, 2500);
+  headsTimer = setTimeout(() => { headsTimer = 0; renderHeads(); }, ARRANGE_DELAY + 2500);
   renderHeads();
 }
 
@@ -286,13 +286,60 @@ function textShapes() {
   return shapes.length ? shapes : [{ width: settings.textWidth, lines: textLines() }];
 }
 
-function arrange() {
-  const { margin, gap, headMargin, seed } = settings;
-  const texts = textShapes();
-  const { rects, text } = AutoLayout.autoLayout(photos.map(p => p.ratio), { ...pageSize(), margin, gap, headMargin, glow: glowReach(), texts, faces: photos.map(p => p.faces) }, seed);
+function layoutProblem() {
+  const { margin, gap, headMargin, seed } = settings, texts = textShapes();
+  const options = { ...pageSize(), margin, gap, headMargin, glow: glowReach(), texts, faces: photos.map(p => p.faces) };
+  return [photos.map(p => p.ratio), options, seed];
+}
+
+function applyLayout([, { texts }], { rects, text }) {
   settings.textWidth = texts[text].width;
-  renderSettings();
   photos = photos.map((p, i) => ({ ...p, x: rects[i].x, y: rects[i].y, w: rects[i].w }));
+  renderSettings();
+  renderPhotos();
+  checkPage();
+  save();
+}
+
+// On this thread, for when the answer is needed at once.
+function arrange() {
+  const problem = layoutProblem();
+  applyLayout(problem, AutoLayout.autoLayout(...problem));
+}
+
+const layoutScript = document.querySelector('script[src^="layout.js"]').src;
+let worker = null;
+let job = null; // the search in progress, if any: { stop() }
+
+// On a background thread. Resolves to false if something changed before it finished.
+function arrangeInBackground() {
+  cancelArrange();
+  const problem = layoutProblem();
+  return new Promise(resolve => {
+    const finish = result => {
+      job = null;
+      showBusy();
+      if (result) applyLayout(problem, result);
+      resolve(Boolean(result));
+    };
+    const failed = () => { // no workers here, e.g. when opened as a local file
+      worker = null;
+      finish(AutoLayout.autoLayout(...problem));
+    };
+    job = { stop() { worker.terminate(); worker = null; finish(null); } };
+    showBusy();
+    try {
+      worker = worker || new Worker(layoutScript);
+      worker.onmessage = event => finish(event.data);
+      worker.onerror = event => { event.preventDefault(); failed(); };
+      worker.postMessage(problem);
+    } catch { failed(); }
+  });
+}
+
+function showBusy() {
+  $('arrange').textContent = job ? 'Arranging…' : 'Auto layout';
+  $('arrange').setAttribute('aria-busy', Boolean(job));
 }
 
 // Is any face behind the text, or behind a photo stacked above its own?
@@ -319,20 +366,35 @@ const remember = () => {
   if (history.length > 50) history.shift();
 };
 
-let arrangeTimer;
+// Wait for a pause in the changes before rearranging.
+const ARRANGE_DELAY = 1500;
+let arrangeTimer = 0;
+
+// Returns whether a rearrangement was waiting or under way.
+function cancelArrange() {
+  const wanted = Boolean(arrangeTimer || job);
+  clearTimeout(arrangeTimer);
+  arrangeTimer = 0;
+  if (job) job.stop();
+  return wanted;
+}
+
+// Saving and sharing do any outstanding rearrangement first.
+const finishArrange = async () => { if (cancelArrange()) await arrangeInBackground(); };
+
 function changed({ relayout = false } = {}) {
+  const wanted = cancelArrange() || relayout;
   renderPhotos();
   checkPage();
   save();
-  clearTimeout(arrangeTimer);
-  if (relayout && settings.auto && photos.length && !marking) {
-    arrangeTimer = setTimeout(() => { arrange(); renderPhotos(); checkPage(); save(); }, 150);
+  if (wanted && settings.auto && photos.length && !marking) {
+    arrangeTimer = setTimeout(arrangeInBackground, ARRANGE_DELAY);
   }
 }
 
 // Moving a photo by hand turns automatic rearranging off, so it is not undone.
 function manual() {
-  clearTimeout(arrangeTimer);
+  cancelArrange();
   settings.auto = false;
   document.querySelector('[data-set=auto]').checked = false;
 }
@@ -387,7 +449,7 @@ async function addFiles(files) {
     added.push(photo);
     try { photo.faces = await findFaces(file); } catch { noFaces = true; }
   }
-  let unsaved = false;
+  let unsaved = false, arranging = false;
   if (added.length) {
     remember();
     const { W, H } = pageSize();
@@ -396,11 +458,17 @@ async function addFiles(files) {
       p.x = W / 2 - p.w / 2 + (i % 8) * 5 - 18;
       p.y = H / 2 - p.w / p.ratio / 2 + (i % 8) * 5 - 18;
     });
+    cancelArrange(); // any search in progress is for the old set of photos
     photos = [...photos, ...added.map(({ saved, ...p }) => p)];
-    if (settings.auto) arrange();
+    if (settings.auto && !marking) arranging = arrangeInBackground();
     try { await store(kv => { added.forEach(p => kv.put(p.saved, p.id)); }); } catch { unsaved = true; }
   }
-  changed();
+  if (added.length) {
+    if (!await arranging) changed({ relayout: true });
+    if (marking) headsChanged = true; // arrange them when marking ends
+  } else {
+    checkPage();
+  }
   if (failed.length) say(`Could not open ${failed.join(', ')}. Convert to JPEG or PNG and try again.`);
   else if (unsaved) saveFailed();
   else if (noFaces) say(NO_FACES);
@@ -546,14 +614,14 @@ function setMarking(on) {
   clearTimeout(headsTimer);
   headsTimer = 0;
   selectedId = null;
-  if (on) clearTimeout(arrangeTimer); // hold still while heads are being marked
+  // Hold still while heads are being marked, and catch up afterwards.
+  if (on) headsChanged = cancelArrange();
   renderPhotos();
 }
 
 $('mark').onclick = () => {
   setMarking(!marking);
-  if (marking) { headsChanged = false; return; }
-  if (!headsChanged) return;
+  if (marking || !headsChanged) return;
   changed({ relayout: true });
   if (!settings.auto) say('Press Auto layout to arrange the page around the heads you marked.');
 };
@@ -633,7 +701,8 @@ $('desk').addEventListener('pointerdown', event => {
   if (event.button) return;
   if (!el) { select(null); pan(event); return; }
   if (marking) { drawHead(event, el); return; }
-  const p = find(resizing ? selectedId : el.dataset.id), start = { ...p }, mm = mmPerPixel();
+  const id = resizing ? selectedId : el.dataset.id;
+  let p = find(id), start = { ...p }, mm = mmPerPixel();
   let moved = false;
   select(p.id);
   el.setPointerCapture(event.pointerId);
@@ -644,8 +713,10 @@ $('desk').addEventListener('pointerdown', event => {
     if (!moved) {
       if (Math.hypot(dx, dy) < 1) return;
       moved = true;
-      remember();
       manual();
+      p = find(id); // the page may have been rearranged since the press
+      start = { ...p };
+      remember();
     }
     if (resizing) {
       resize(p, start.w + (dx + dy * p.ratio) / 2);
@@ -725,21 +796,21 @@ addEventListener('keydown', event => {
 $('panel').addEventListener('input', async event => {
   const key = event.target.dataset.set;
   if (!key) return;
+  const wanted = cancelArrange(); // its answer would be for the old settings
   const { type, value, checked } = event.target;
   settings[key] = type === 'checkbox' ? checked : type === 'range' ? Number(value) : value;
   if (key === 'textWidth') settings.autoWidth = false; // the user has picked a width
   renderSettings();
   if (key === 'headMargin') showHeads();
   if (key === 'font') await loadFont();
-  changed({ relayout: key !== 'color' });
+  changed({ relayout: wanted || key !== 'color' });
 });
 
 $('arrange').onclick = () => {
   if (marking) setMarking(false);
   remember();
   settings.seed++;
-  arrange();
-  changed();
+  arrangeInBackground();
 };
 
 function undo() {
@@ -800,6 +871,7 @@ function freeName(wanted, pages = savedPages) {
 }
 
 async function savePage(asCopy) {
+  await finishArrange();
   const id = !asCopy && currentPage() ? current.id : crypto.randomUUID();
   const others = savedPages.filter(p => p.id !== id);
   const name = freeName(current.name.trim() || 'Annual update', others);
@@ -819,7 +891,7 @@ async function savePage(asCopy) {
 
 // Replaces the page on the desk.
 async function showPage(newSettings, newPhotos, newCurrent) {
-  clearTimeout(arrangeTimer);
+  cancelArrange();
   photos.forEach(p => URL.revokeObjectURL(p.url));
   photos = [];
   if (marking) setMarking(false);
@@ -877,6 +949,7 @@ const toDataUrl = blob => new Promise((resolve, reject) => {
 
 $('export').onclick = async () => {
   if (!photos.length && !settings.body.trim()) { say('There is nothing on the page to share yet.'); return; }
+  await finishArrange();
   const name = current.name.trim() || 'Annual update';
   try {
     const page = pageData(), urls = photos.map(p => p.url), parts = [];
@@ -963,6 +1036,8 @@ $('import-file').onchange = event => {
 };
 
 $('print').onclick = () => print();
+// The browser does not wait here, so finish any rearrangement on this thread.
+addEventListener('beforeprint', () => { if (cancelArrange()) arrange(); });
 
 /* ---------- start ---------- */
 

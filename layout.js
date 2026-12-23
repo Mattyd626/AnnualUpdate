@@ -487,4 +487,8 @@
 
   root.AutoLayout = { autoLayout, metrics };
   if (typeof module !== 'undefined') module.exports = root.AutoLayout;
+  // app.js also loads this file as a worker, to search without freezing the page.
+  if (typeof WorkerGlobalScope !== 'undefined' && root instanceof WorkerGlobalScope) {
+    root.onmessage = event => root.postMessage(autoLayout(...event.data));
+  }
 })(typeof globalThis !== 'undefined' ? globalThis : this);
