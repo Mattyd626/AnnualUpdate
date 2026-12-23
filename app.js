@@ -8,7 +8,7 @@ const DEFAULTS = {
   font: 'Playfair Display', align: 'center', color: '#1b1b1b',
   bodySize: 14, textWidth: 52, autoWidth: true,
   glowSize: 1.6, glowBlur: 1.2,
-  orientation: 'portrait', margin: 0, gap: 3, headMargin: 4,
+  orientation: 'portrait', margin: 0, gap: 3, headMargin: 2,
   auto: true, seed: 1,
 };
 
@@ -236,6 +236,10 @@ function textLines() {
   }));
 }
 
+// How far the white shows beyond the letters: the thickness plus the blur, which
+// has faded to about 2% after twice its radius.
+const glowReach = () => settings.glowSize + 2 * settings.glowBlur;
+
 const offPage = lines => {
   const { W, H } = pageSize();
   return lines.some(l => l.y < 0 || l.y + l.h > H || l.x < 0 || l.x + l.w > W);
@@ -269,7 +273,7 @@ function textShapes() {
 function arrange() {
   const { margin, gap, headMargin, seed } = settings;
   const texts = textShapes();
-  const { rects, text } = AutoLayout.autoLayout(photos.map(p => p.ratio), { ...pageSize(), margin, gap, headMargin, texts, faces: photos.map(p => p.faces) }, seed);
+  const { rects, text } = AutoLayout.autoLayout(photos.map(p => p.ratio), { ...pageSize(), margin, gap, headMargin, glow: glowReach(), texts, faces: photos.map(p => p.faces) }, seed);
   settings.textWidth = texts[text].width;
   renderSettings();
   photos = photos.map((p, i) => ({ ...p, x: rects[i].x, y: rects[i].y, w: rects[i].w }));
@@ -279,7 +283,8 @@ function arrange() {
 function faceHidden() {
   const covers = (o, x, y, w, h) =>
     Math.min(x + w, o.x + o.w) - Math.max(x, o.x) > w * 0.1 && Math.min(y + h, o.y + o.h) - Math.max(y, o.y) > h * 0.1;
-  const lines = textLines();
+  const g = glowReach();
+  const lines = textLines().map(l => ({ x: l.x - g, y: l.y - g, w: l.w + 2 * g, h: l.h + 2 * g }));
   return photos.some((p, i) => (p.faces || []).some(f => {
     const h = p.w / p.ratio;
     const face = [p.x + f.x * p.w, p.y + f.y * h, f.w * p.w, f.h * h];
@@ -629,7 +634,7 @@ $('panel').addEventListener('input', async event => {
   renderSettings();
   if (key === 'headMargin') showHeads();
   if (key === 'font') await loadFont();
-  changed({ relayout: !['color', 'glowSize', 'glowBlur'].includes(key) });
+  changed({ relayout: key !== 'color' });
 });
 
 $('arrange').onclick = () => {

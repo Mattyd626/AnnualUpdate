@@ -239,7 +239,7 @@
     const textArea = lines.reduce((sum, l) => sum + l.w * l.h, 0);
     const m = (page.margin || 0) + 0.5;
     const edges = [[], [], [], []];
-    const words = page.words || lines; // the text itself, without padding
+    const words = page.words || lines; // the text with its white glow
     const space = page.headMargin || 0;
     let faceCovered = 0, headCrowded = 0;
     let area = 0, mx = 0, my = 0, covered = 0, worst = 0, logs = 0, logs2 = 0, least = Infinity;
@@ -388,7 +388,8 @@
    * @param {number[]} ratios  width / height of each photo
    * @param {{W,H,margin,gap,faces?:{x,y,w,h}[][],texts:{lines:{x,y,w,h}[],penalty?:number}[]}} options
    *   faces = optional, per photo: face boxes as fractions of the photo's size
-   *   headMargin = optional, how far the text should stay from faces inside a photo
+   *   glow = optional, how far the white glow reaches beyond the text
+   *   headMargin = optional, how far that glow should stay from faces inside a photo
    *   texts = the text box shapes to choose from, each as the boxes of its lines;
    *   penalty makes a shape less attractive (e.g. lines too long to read easily)
    * @param {number} seed  different seeds give different arrangements
@@ -398,13 +399,14 @@
   function autoLayout(ratios, options, seed = 1) {
     const n = ratios.length;
     if (!n) return { rects: [], text: 0 };
-    const p = TEXT_PADDING;
+    const glow = options.glow || 0;
+    const grow = (lines, by) => lines.map(l => ({ x: l.x - by, y: l.y - by, w: l.w + 2 * by, h: l.h + 2 * by }));
     const weights = ratios.map((_, i) => importance(options.faces && options.faces[i]));
     const pages = options.texts.map(({ lines, penalty }) => Object.assign({}, options, {
       penalty,
       weights,
-      words: lines,
-      lines: lines.map(l => ({ x: l.x - p, y: l.y - p, w: l.w + 2 * p, h: l.h + 2 * p })),
+      words: grow(lines, glow),
+      lines: grow(lines, Math.max(TEXT_PADDING, glow)),
     }));
     const score = (state, made) => cost(made, pages[state.text]);
     const rand = rng(seed);

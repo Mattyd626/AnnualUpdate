@@ -92,3 +92,10 @@ test('headMargin keeps text further from faces', () => {
     assert.equal(metrics(rects, { ...options, lines }).headCrowded, 0, `${headMargin}mm clear`);
   }
 });
+test('headMargin is measured from the edge of the glow', () => {
+  const { lines } = page(portrait, 130, 200);
+  const faces = Array(4).fill([{ x: 0.4, y: 0.35, w: 0.2, h: 0.25 }]);
+  const options = { ...page(portrait, 0, 0), texts: [{ lines }], faces, headMargin: 3, glow: 4 };
+  const { rects } = autoLayout([0.7, 1.4, 0.8, 0.7], options, 2);
+  assert.equal(metrics(rects, { ...options, lines, headMargin: 7 }).headCrowded, 0, '3mm beyond a 4mm glow');
+});
