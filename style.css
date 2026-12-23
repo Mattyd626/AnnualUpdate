@@ -111,6 +111,20 @@ body {
   font-size: var(--body-size); font-weight: 500; line-height: 1.4;
   white-space: pre-wrap; overflow-wrap: break-word;
 }
+.ink:empty::before { content: "Click to write about your year"; color: var(--muted); }
+/* Sits exactly over the ink while editing on the page. Its own letters are invisible. */
+#page-edit {
+  position: absolute; inset: 0; z-index: 2;
+  width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0;
+  overflow: hidden; resize: none; white-space: pre-wrap; overflow-wrap: break-word;
+  font: inherit; font-size: var(--body-size); font-weight: 500; line-height: 1.4; text-align: inherit;
+  color: transparent; caret-color: var(--text-color);
+  background: none; border: 0; border-radius: 0;
+  outline: calc(2px / var(--scale)) dashed var(--yellow); outline-offset: 2mm;
+  pointer-events: auto;
+}
+#page-edit::selection { color: transparent; background: rgb(232 185 49 / .45); }
+#desk.over-text, #desk.over-text .photo { cursor: text; }
 .glow {
   color: #fff;
   -webkit-text-stroke: calc(2 * var(--glow-size)) #fff;
@@ -157,6 +171,7 @@ textarea { resize: vertical; height: 65vh; min-height: 200px; }
 #pages button { padding: 4px 9px; font-size: 14px; }
 #pages li.current .name { font-weight: 700; }
 #panel section .hint { margin-top: 10px; }
+#panel #words-hint { margin: 0 0 12px; }
 input[type=range] { display: block; width: 100%; margin: 6px 0 0; }
 input[type=color] { width: 44px; height: 28px; padding: 2px; }
 button {
@@ -196,4 +211,5 @@ button.primary:hover:not(:disabled) { background: var(--mat-dark); }
   #sheet-frame { position: static; translate: none; width: auto; height: auto; }
   #sheet { transform: none; box-shadow: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .photo { outline: none !important; }
+  .ink:empty::before { content: none; }
 }

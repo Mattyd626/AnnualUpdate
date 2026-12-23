@@ -118,7 +118,9 @@ function renderSettings() {
   };
   for (const [name, value] of Object.entries(vars)) document.documentElement.style.setProperty(name, value);
   pageRule.textContent = `@page { size: A4 ${s.orientation}; margin: 0; }`;
-  document.querySelectorAll('#text .copy').forEach(el => { el.textContent = s.body; });
+  // Without the invisible character a final empty line would take up no space.
+  const text = s.body.endsWith('\n') ? s.body + '\u200b' : s.body;
+  document.querySelectorAll('#text .copy').forEach(el => { el.textContent = text; });
 
   for (const input of document.querySelectorAll('[data-set]')) {
     const value = s[input.dataset.set];
@@ -387,7 +389,9 @@ function changed({ relayout = false } = {}) {
   renderPhotos();
   checkPage();
   save();
-  if (wanted && settings.auto && photos.length && !marking) {
+  if (editing) {
+    textChanged = textChanged || wanted;
+  } else if (wanted && settings.auto && photos.length && !marking) {
     arrangeTimer = setTimeout(arrangeInBackground, ARRANGE_DELAY);
   }
 }
@@ -601,6 +605,86 @@ $('splitter').onkeydown = event => {
   rememberPanelWidth();
 };
 
+/* ---------- editing the text on the page ---------- */
+
+let editing = false;
+let textChanged = false; // rearrange once editing ends, so nothing moves under the cursor
+
+// Is this point on the words, or on blank paper between them?
+function isOnText({ clientX: x, clientY: y, target }) {
+  if (marking || editing || !target.closest('#sheet')) return false;
+  const inside = r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  const ink = document.querySelector('.ink');
+  if (!inside(ink.getBoundingClientRect())) return false;
+  if (!target.closest('.photo')) return true;
+  const range = document.createRange();
+  range.selectNodeContents(ink);
+  return [...range.getClientRects()].some(inside);
+}
+
+// Where in the text a point falls. Browsers' own lookups for this disagree when
+// other things lie under the text, so compare with the letters' positions.
+function letterAt(x, y) {
+  const node = document.querySelector('.ink').firstChild, text = settings.body;
+  if (!node) return 0;
+  const range = document.createRange();
+  let best = Infinity, at = text.length;
+  for (let i = 0; i < text.length; i++) {
+    range.setStart(node, i);
+    range.setEnd(node, i + 1);
+    const r = range.getBoundingClientRect();
+    if (!r.height) continue;
+    const line = Math.abs(y - (r.top + r.bottom) / 2) * 1000; // the right line matters most
+    if (line + Math.abs(x - r.left) < best) { best = line + Math.abs(x - r.left); at = i; }
+    if (text[i] !== '\n' && line + Math.abs(x - r.right) < best) { best = line + Math.abs(x - r.right); at = i + 1; }
+  }
+  return at;
+}
+
+function startEditing(x, y) {
+  const at = letterAt(x, y), box = $('page-edit');
+  select(null);
+  textChanged = cancelArrange();
+  editing = true;
+  $('desk').classList.remove('over-text');
+  box.value = settings.body;
+  box.hidden = false;
+  box.focus({ preventScroll: true });
+  box.setSelectionRange(at, at);
+}
+
+function stopEditing() {
+  if (!editing) return;
+  editing = false;
+  $('page-edit').hidden = true;
+  if (textChanged) changed({ relayout: true });
+}
+
+$('page-edit').oninput = event => {
+  settings.body = event.target.value;
+  renderSettings();
+  changed({ relayout: true });
+};
+$('page-edit').onblur = stopEditing;
+$('page-edit').onscroll = event => { event.target.scrollTop = 0; };
+$('page-edit').onkeydown = event => { if (event.key === 'Escape') event.target.blur(); };
+
+// A click edits; a drag that starts on the text still moves the photo or the page.
+let pressedText = null;
+$('desk').addEventListener('pointerdown', event => {
+  pressedText = event.button === 0 && !spaceHeld && event.target !== $('grip') && isOnText(event)
+    ? { x: event.clientX, y: event.clientY } : null;
+}, true);
+$('desk').addEventListener('click', event => {
+  if (!pressedText || Math.hypot(event.clientX - pressedText.x, event.clientY - pressedText.y) > 4) return;
+  const { x, y } = pressedText;
+  pressedText = null;
+  startEditing(x, y);
+});
+$('desk').addEventListener('pointermove', event => {
+  if (event.pointerType !== 'touch' && !event.buttons) $('desk').classList.toggle('over-text', isOnText(event));
+});
+
 /* ---------- marking heads by hand ---------- */
 
 let headsChanged = false;
@@ -694,7 +778,7 @@ function resize(p, w) {
 }
 
 $('desk').addEventListener('pointerdown', event => {
-  if (event.target.closest('#zoom, #heads button') || pinching()) return;
+  if (event.target.closest('#zoom, #heads button, #page-edit') || pinching()) return;
   if (event.button === 1 || spaceHeld) { pan(event); return; }
   const resizing = event.target === $('grip');
   const el = resizing ? event.target : event.target.closest('.photo');
@@ -1037,7 +1121,10 @@ $('import-file').onchange = event => {
 
 $('print').onclick = () => print();
 // The browser does not wait here, so finish any rearrangement on this thread.
-addEventListener('beforeprint', () => { if (cancelArrange()) arrange(); });
+addEventListener('beforeprint', () => {
+  stopEditing();
+  if (cancelArrange()) arrange();
+});
 
 /* ---------- start ---------- */
 
